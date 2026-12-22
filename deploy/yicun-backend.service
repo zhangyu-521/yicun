@@ -1,0 +1,24 @@
+[Unit]
+Description=Yicun FastAPI backend
+After=network-online.target mysql.service
+Wants=network-online.target
+Requires=mysql.service
+
+[Service]
+Type=simple
+User=yicun
+Group=yicun
+WorkingDirectory=/opt/yicun/backend
+EnvironmentFile=/etc/yicun/backend.env
+ExecStartPre=/opt/yicun/venv/bin/alembic upgrade head
+ExecStart=/opt/yicun/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8001 --workers 1
+Restart=always
+RestartSec=3
+TimeoutStartSec=120
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

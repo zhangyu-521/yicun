@@ -1,0 +1,49 @@
+# 本地临时区：部署虚拟环境、预检/复核日志、截图草稿、临时脚本
+.tmp/
+backups/
+*.log
+
+# 密钥与真实环境配置（示例模板可以提交）
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+server-password*
+secrets/
+
+# Python 虚拟环境、缓存与打包产物
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+build/
+dist/
+dist-ssr/
+
+# Node 依赖、前端构建与缓存
+node_modules/
+.vite/
+*.local
+
+# 浏览器测试产物
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+
+# 编辑器与系统文件
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.suo
+*.sw?

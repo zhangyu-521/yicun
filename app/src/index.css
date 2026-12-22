@@ -1,0 +1,196 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    /* Primitive palette */
+    --paper-50: oklch(97% 0.009 125);
+    --paper-100: oklch(94% 0.014 125);
+    --paper-200: oklch(88% 0.018 125);
+    --ink-900: oklch(29% 0.035 155);
+    --ink-600: oklch(47% 0.025 150);
+    --leaf-700: oklch(38% 0.07 155);
+    --leaf-100: oklch(92% 0.035 140);
+    --leaf-300: oklch(84% 0.105 135);
+    --clay-600: oklch(47% 0.15 30);
+
+    /* Semantic tokens */
+    --background: var(--paper-50);
+    --foreground: var(--ink-900);
+    --card: var(--paper-50);
+    --card-foreground: var(--ink-900);
+    --popover: var(--paper-50);
+    --popover-foreground: var(--ink-900);
+    --primary: var(--leaf-700);
+    --primary-foreground: var(--paper-50);
+    --secondary: var(--paper-100);
+    --secondary-foreground: var(--ink-900);
+    --muted: var(--paper-100);
+    --muted-foreground: var(--ink-600);
+    --accent: var(--leaf-100);
+    --accent-foreground: var(--leaf-700);
+    --destructive: var(--clay-600);
+    --destructive-foreground: var(--paper-50);
+    --border: var(--paper-200);
+    --input: var(--paper-200);
+    --ring: var(--leaf-700);
+    --radius: 0.875rem;
+    --sidebar-background: var(--paper-100);
+    --sidebar-foreground: var(--ink-900);
+    --sidebar-primary: var(--leaf-700);
+    --sidebar-primary-foreground: var(--paper-50);
+    --sidebar-accent: var(--leaf-100);
+    --sidebar-accent-foreground: var(--leaf-700);
+    --sidebar-border: var(--paper-200);
+    --sidebar-ring: var(--leaf-700);
+
+    /* Component tokens */
+    --surface: oklch(98.5% 0.006 125);
+    --sidebar: oklch(95.5% 0.012 125);
+    --field: oklch(96.5% 0.009 125);
+    --line: var(--paper-200);
+    --line-strong: oklch(72% 0.025 140);
+    --nav-active: var(--leaf-100);
+    --nav-hover: oklch(94% 0.018 135);
+    --progress-track: var(--paper-200);
+    --progress-light: var(--leaf-300);
+    --on-primary-muted: oklch(88% 0.025 145);
+    --danger: var(--clay-600);
+    --danger-soft: oklch(93% 0.035 30);
+    --shadow-soft: 0 12px 36px -24px oklch(29% 0.035 155 / 0.24);
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+    min-width: 320px;
+    min-height: 100dvh;
+    margin: 0;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+    font-size: 16px;
+    line-height: 1.6;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button,
+  a,
+  input,
+  textarea,
+  select {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button,
+  [role="button"] {
+    cursor: pointer;
+  }
+
+  ::selection {
+    background: var(--leaf-300);
+    color: var(--ink-900);
+  }
+}
+
+@layer utilities {
+  .font-display {
+    font-family: "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", serif;
+  }
+
+  .brush-underline {
+    position: relative;
+    display: inline-block;
+  }
+
+  .brush-underline::after {
+    position: absolute;
+    right: 2%;
+    bottom: -0.12em;
+    left: 0;
+    height: 0.16em;
+    border-radius: 50%;
+    background: var(--leaf-300);
+    content: "";
+    opacity: 0.75;
+    transform: rotate(-1.5deg);
+    z-index: -1;
+  }
+
+  .goal-range {
+    appearance: none;
+    background: transparent;
+  }
+
+  .goal-range::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 999px;
+    background: transparent;
+  }
+
+  .goal-range::-webkit-slider-thumb {
+    width: 20px;
+    height: 20px;
+    margin-top: -8px;
+    appearance: none;
+    border: 4px solid var(--surface);
+    border-radius: 50%;
+    background: var(--primary);
+    box-shadow: 0 0 0 1px var(--primary);
+  }
+
+  .goal-range::-moz-range-track {
+    height: 4px;
+    border-radius: 999px;
+    background: transparent;
+  }
+
+  .goal-range::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    border: 4px solid var(--surface);
+    border-radius: 50%;
+    background: var(--primary);
+    box-shadow: 0 0 0 1px var(--primary);
+  }
+
+  .goal-range:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+    border-radius: 999px;
+  }
+}
+
+/* 提示里的“前往今日”等操作也是真实按钮，保证移动端触控目标不小于 44px。 */
+[data-sonner-toast][data-styled="true"] [data-button] {
+  height: auto !important;
+  min-height: 2.75rem !important;
+  padding: 0 1rem !important;
+  border-radius: 9999px !important;
+  font-size: 0.875rem !important;
+  font-weight: 600 !important;
+  white-space: nowrap;
+}
+
+[data-sonner-toast] [data-title],
+[data-sonner-toast] [data-description] {
+  overflow-wrap: anywhere;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
