@@ -175,7 +175,7 @@ export function AppShell() {
       >
         <div className="pointer-events-none absolute inset-x-2 top-0 h-2.5" aria-hidden="true">
           <div
-            className="h-full w-1/4 transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+            className="h-full w-1/4 transition-transform duration-500 ease-out motion-reduce:transition-none"
             style={{ transform: `translateX(${activeNavIndex * 100}%)` }}
           >
             <svg viewBox="0 0 100 10" preserveAspectRatio="none" className="h-2.5 w-full overflow-visible">
