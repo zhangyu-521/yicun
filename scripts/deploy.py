@@ -117,6 +117,10 @@ def main() -> None:
                     "systemctl enable --now yicun-worker; "
                     "systemctl restart yicun-worker; "
                     "sleep 2; systemctl is-active yicun-backend; systemctl is-active yicun-worker; "
+                    "for i in 1 2 3 4 5 6 7 8 9 10; do "
+                    "if curl -fsS http://127.0.0.1:8001/api/v1/health >/dev/null && "
+                    "curl -fsS http://127.0.0.1:8001/api/v1/database/health >/dev/null; "
+                    "then break; fi; sleep 1; done; "
                     "curl -fsS http://127.0.0.1:8001/api/v1/health; echo; "
                     "curl -fsS http://127.0.0.1:8001/api/v1/database/health; echo",
                 )
