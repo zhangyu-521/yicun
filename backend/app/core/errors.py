@@ -41,10 +41,6 @@ def error_response(
 def _validation_message(field: str, error_type: str) -> str:
     if error_type == "missing":
         return "该字段为必填项"
-    if field == "phone":
-        return "电话号码格式不正确"
-    if field == "kind":
-        return "地址类型必须是 hotel、company 或 other"
     if error_type == "json_invalid":
         return "请求体必须是有效的 JSON"
     if error_type == "string_too_short":
@@ -77,16 +73,7 @@ def install_error_handlers(app: FastAPI) -> None:
         _request: Request, exc: RequestValidationError
     ) -> JSONResponse:
         fields = _validation_fields(exc)
-        required_missing = any(
-            error.get("type") == "missing"
-            and any(part in {"name", "phone", "address"} for part in error.get("loc", ()))
-            for error in exc.errors()
-        )
-        message = (
-            "姓名、电话和详细地址不能为空"
-            if required_missing
-            else "请求参数校验失败"
-        )
+        message = "请求参数校验失败"
         return error_response(400, "VALIDATION_ERROR", message, fields)
 
     @app.exception_handler(StarletteHTTPException)

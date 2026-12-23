@@ -1,0 +1,23 @@
+[Unit]
+Description=Yicun notification scheduler worker
+After=network-online.target mysql.service yicun-backend.service
+Wants=network-online.target
+Requires=mysql.service
+
+[Service]
+Type=simple
+User=yicun
+Group=yicun
+WorkingDirectory=/opt/yicun/backend
+EnvironmentFile=/etc/yicun/backend.env
+ExecStart=/opt/yicun/venv/bin/python -m app.workers.notifier --loop
+Restart=always
+RestartSec=5
+TimeoutStartSec=120
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

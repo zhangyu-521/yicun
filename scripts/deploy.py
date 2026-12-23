@@ -92,6 +92,7 @@ def main() -> None:
                     create_backend_archive(backend_archive)
                     sftp.put(str(backend_archive), "/tmp/yicun-backend.tar.gz")
                     sftp.put(str(ROOT / "deploy" / "yicun-backend.service"), "/tmp/yicun-backend.service")
+                    sftp.put(str(ROOT / "deploy" / "yicun-worker.service"), "/tmp/yicun-worker.service")
                     sftp.put(str(ROOT / "deploy" / "backup_database.sh"), "/tmp/backup_database.sh")
                 if include_frontend:
                     frontend_archive = temp / "frontend.tar.gz"
@@ -110,9 +111,12 @@ def main() -> None:
                     "tar -xzf /tmp/yicun-backend.tar.gz -C /opt/yicun/backend; "
                     "/opt/yicun/venv/bin/pip install -q /opt/yicun/backend; "
                     "install -m 644 /tmp/yicun-backend.service /etc/systemd/system/yicun-backend.service; "
+                    "install -m 644 /tmp/yicun-worker.service /etc/systemd/system/yicun-worker.service; "
                     "systemctl daemon-reload; "
                     "systemctl restart yicun-backend; "
-                    "sleep 2; systemctl is-active yicun-backend; "
+                    "systemctl enable --now yicun-worker; "
+                    "systemctl restart yicun-worker; "
+                    "sleep 2; systemctl is-active yicun-backend; systemctl is-active yicun-worker; "
                     "curl -fsS http://127.0.0.1:8001/api/v1/health; echo; "
                     "curl -fsS http://127.0.0.1:8001/api/v1/database/health; echo",
                 )

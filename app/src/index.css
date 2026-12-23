@@ -4,13 +4,14 @@
 
 @layer base {
   :root {
-    /* Primitive palette */
+    /* Primitive palette：米白纸感 · 森林绿 · 陶土警告色 */
     --paper-50: oklch(97% 0.009 125);
     --paper-100: oklch(94% 0.014 125);
     --paper-200: oklch(88% 0.018 125);
     --ink-900: oklch(29% 0.035 155);
     --ink-600: oklch(47% 0.025 150);
     --leaf-700: oklch(38% 0.07 155);
+    --leaf-800: oklch(33% 0.06 155);
     --leaf-100: oklch(92% 0.035 140);
     --leaf-300: oklch(84% 0.105 135);
     --clay-600: oklch(47% 0.15 30);
@@ -47,9 +48,11 @@
 
     /* Component tokens */
     --surface: oklch(98.5% 0.006 125);
+    --surface-raised: oklch(99.2% 0.005 125);
     --sidebar: oklch(95.5% 0.012 125);
     --field: oklch(96.5% 0.009 125);
     --line: var(--paper-200);
+    --line-soft: oklch(91% 0.014 125);
     --line-strong: oklch(72% 0.025 140);
     --nav-active: var(--leaf-100);
     --nav-hover: oklch(94% 0.018 135);
@@ -58,15 +61,54 @@
     --on-primary-muted: oklch(88% 0.025 145);
     --danger: var(--clay-600);
     --danger-soft: oklch(93% 0.035 30);
+    --warning-soft: oklch(94% 0.045 80);
     --shadow-soft: 0 12px 36px -24px oklch(29% 0.035 155 / 0.24);
+    --shadow-card: 0 1px 2px oklch(29% 0.03 150 / 0.04), 0 16px 38px -28px oklch(29% 0.035 155 / 0.28);
+    --shadow-lift: 0 2px 4px oklch(29% 0.03 150 / 0.05), 0 28px 64px -30px oklch(29% 0.035 155 / 0.36);
+
+    /* Chat tokens */
+    --chat-max: 860px;
+    --user-bubble: oklch(91.5% 0.048 142);
+    --user-bubble-top: oklch(94% 0.04 140);
+    --user-bubble-border: oklch(84% 0.06 140);
+    --leaf-900: oklch(25% 0.045 155);
+    --ink-500: oklch(55% 0.022 150);
+    --clay-500: oklch(58% 0.14 35);
+    --clay-100: oklch(94% 0.03 40);
+    --sage-100: oklch(93% 0.028 140);
+    --sage-200: oklch(88% 0.045 138);
+    --mint-50: oklch(96% 0.018 140);
+
+    /* Chart palette：森林绿为主，陶土与苔黄点缀，最多 8 类 */
+    --chart-1: oklch(40% 0.085 155);
+    --chart-2: oklch(62% 0.105 140);
+    --chart-3: oklch(76% 0.09 118);
+    --chart-4: oklch(58% 0.135 38);
+    --chart-5: oklch(72% 0.11 80);
+    --chart-6: oklch(56% 0.06 215);
+    --chart-7: oklch(52% 0.07 305);
+    --chart-8: oklch(74% 0.06 172);
+
+    /* Calendar intensity levels */
+    --cal-0-bg: oklch(94% 0.022 140);
+    --cal-0-fg: var(--ink-900);
+    --cal-1-bg: oklch(89% 0.055 138);
+    --cal-1-fg: var(--ink-900);
+    --cal-2-bg: oklch(79% 0.095 135);
+    --cal-2-fg: var(--ink-900);
+    --cal-3-bg: oklch(56% 0.105 150);
+    --cal-3-fg: var(--paper-50);
+    --cal-4-bg: oklch(39% 0.085 155);
+    --cal-4-fg: var(--paper-50);
   }
 
   * {
-    @apply border-border;
+    border-color: var(--border);
   }
 
   html {
-    scroll-behavior: smooth;
+    height: 100%;
+    -webkit-text-size-adjust: 100%;
   }
 
   body {
@@ -74,11 +116,35 @@
     min-width: 320px;
     min-height: 100dvh;
     margin: 0;
-    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC", sans-serif;
     font-size: 16px;
     line-height: 1.6;
     text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
+    background-color: var(--background);
+    background-image:
+      radial-gradient(ellipse 90% 55% at 50% -12%, oklch(99.5% 0.012 118 / 0.92), transparent 68%),
+      radial-gradient(ellipse 55% 45% at 102% 104%, oklch(92% 0.045 140 / 0.55), transparent 70%),
+      radial-gradient(ellipse 55% 40% at -8% 32%, oklch(95% 0.03 85 / 0.55), transparent 72%);
+    background-attachment: fixed;
+  }
+
+  /* 细腻纸纹：fixed 覆盖层，不拦截交互。 */
+  body::before {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.86' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='0.5'/%3E%3C/svg%3E");
+    content: "";
+    opacity: 0.045;
+    pointer-events: none;
+    mix-blend-mode: multiply;
+  }
+
+  #root {
+    position: relative;
+    z-index: 1;
+    height: 100%;
   }
 
   button,
@@ -94,81 +160,288 @@
     cursor: pointer;
   }
 
+  button:disabled {
+    cursor: not-allowed;
+  }
+
   ::selection {
     background: var(--leaf-300);
     color: var(--ink-900);
+  }
+
+  :focus-visible {
+    outline-color: var(--ring);
   }
 }
 
 @layer utilities {
   .font-display {
-    font-family: "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", serif;
+    font-family: "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "SimSun", Georgia, serif;
+    font-feature-settings: "palt" 0;
   }
 
-  .brush-underline {
+  .font-numeric {
+    font-variant-numeric: tabular-nums lining-nums;
+    font-feature-settings: "tnum" 1, "lnum" 1;
+  }
+
+  .chat-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: oklch(80% 0.04 140 / 0.7) transparent;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .chat-scroll::-webkit-scrollbar {
+    width: 8px;
+  }
+
+  .chat-scroll::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .chat-scroll::-webkit-scrollbar-thumb {
+    border: 2px solid transparent;
+    border-radius: 999px;
+    background: oklch(80% 0.04 140 / 0.6);
+    background-clip: padding-box;
+  }
+
+  .chat-scroll::-webkit-scrollbar-thumb:hover {
+    background: oklch(66% 0.06 140 / 0.72);
+    background-clip: padding-box;
+  }
+
+  .paper-card {
+    border: 1px solid var(--line);
+    border-radius: 22px;
+    background:
+      linear-gradient(180deg, oklch(99.5% 0.004 125 / 0.96), oklch(97.6% 0.009 125 / 0.98));
+    box-shadow: var(--shadow-card);
+  }
+
+  .user-bubble {
+    border: 1px solid var(--user-bubble-border);
+    border-radius: 22px 22px 7px 22px;
+    background: linear-gradient(140deg, var(--user-bubble-top), var(--user-bubble));
+    box-shadow: 0 10px 22px -18px oklch(35% 0.07 150 / 0.5);
+  }
+
+  .composer-shell {
+    border: 1px solid var(--line);
+    border-radius: 24px;
+    background: linear-gradient(180deg, var(--surface-raised), var(--surface));
+    box-shadow: 0 2px 3px oklch(29% 0.03 150 / 0.04), 0 22px 46px -28px oklch(29% 0.035 155 / 0.34);
+    transition: border-color 180ms ease, box-shadow 180ms ease;
+  }
+
+  .composer-shell:focus-within {
+    border-color: oklch(62% 0.075 148 / 0.75);
+    box-shadow: 0 0 0 3px oklch(84% 0.08 138 / 0.34), 0 22px 46px -28px oklch(29% 0.035 155 / 0.34);
+  }
+
+  .composer-input {
+    field-sizing: content;
+    width: 100%;
+    min-height: 1.7rem;
+    max-height: 10.5rem;
+    resize: none;
+    overflow-y: auto;
+    border: 0;
+    outline: none;
+    background: transparent;
+    padding: 0;
+    color: var(--ink-900);
+    font-size: 16px;
+    line-height: 1.7;
+  }
+
+  .composer-input::placeholder {
+    color: oklch(55% 0.022 150 / 0.7);
+  }
+
+  .header-fade {
+    background: linear-gradient(180deg, oklch(97.2% 0.009 125 / 0.96), oklch(97.2% 0.009 125 / 0.86));
+    backdrop-filter: blur(14px) saturate(1.1);
+    -webkit-backdrop-filter: blur(14px) saturate(1.1);
+  }
+
+  .composer-dock {
+    padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
+    background: linear-gradient(180deg, transparent 0%, oklch(97% 0.009 125 / 0.82) 28%, var(--background) 62%);
+  }
+
+  .auth-dialog-glow {
+    background: radial-gradient(ellipse 70% 100% at 18% 0%, oklch(88% 0.075 138 / 0.62), transparent 72%);
+  }
+
+  .block-fallback {
+    border: 1px dashed var(--line-strong);
+    border-radius: 18px;
+    background: oklch(97% 0.012 125 / 0.72);
+  }
+
+  .leaf-seal {
+    background:
+      radial-gradient(circle at 30% 22%, oklch(56% 0.095 150), transparent 58%),
+      linear-gradient(150deg, var(--leaf-700), var(--leaf-900));
+    box-shadow: 0 8px 16px -10px oklch(28% 0.06 155 / 0.75), inset 0 1px 0 oklch(90% 0.06 140 / 0.24);
+  }
+
+  .stat-card-surface {
     position: relative;
-    display: inline-block;
+    overflow: hidden;
+    border: 1px solid oklch(34% 0.06 155);
+    border-radius: 22px;
+    color: var(--paper-50);
+    background:
+      radial-gradient(ellipse 70% 90% at 100% 0%, oklch(48% 0.09 150 / 0.6), transparent 68%),
+      radial-gradient(ellipse 50% 80% at 0% 100%, oklch(30% 0.06 160 / 0.7), transparent 70%),
+      linear-gradient(145deg, oklch(36% 0.068 155), oklch(28% 0.05 158));
+    box-shadow: 0 20px 40px -30px oklch(26% 0.06 155 / 0.8);
   }
 
-  .brush-underline::after {
+  .stat-card-surface::after {
     position: absolute;
-    right: 2%;
-    bottom: -0.12em;
-    left: 0;
-    height: 0.16em;
-    border-radius: 50%;
-    background: var(--leaf-300);
+    top: -46px;
+    right: -38px;
+    width: 168px;
+    height: 168px;
+    border: 1px solid oklch(88% 0.06 140 / 0.16);
+    border-radius: 999px;
+    box-shadow: 0 0 0 18px oklch(88% 0.06 140 / 0.045), 0 0 0 40px oklch(88% 0.06 140 / 0.035);
     content: "";
-    opacity: 0.75;
-    transform: rotate(-1.5deg);
-    z-index: -1;
+    pointer-events: none;
   }
 
-  .goal-range {
-    appearance: none;
-    background: transparent;
+  .thinking-dot {
+    animation: thinking-bounce 1.25s ease-in-out infinite;
   }
 
-  .goal-range::-webkit-slider-runnable-track {
-    height: 4px;
+  .thinking-dot:nth-child(2) {
+    animation-delay: 0.16s;
+  }
+
+  .thinking-dot:nth-child(3) {
+    animation-delay: 0.32s;
+  }
+
+  .msg-rise {
+    animation: msg-rise 0.34s cubic-bezier(0.22, 0.8, 0.3, 1) both;
+  }
+
+  .notice-shake {
+    animation: soft-shake 0.45s ease-in-out 1;
+  }
+
+  .badge-pop {
+    animation: badge-pop 0.28s cubic-bezier(0.22, 1.2, 0.4, 1) both;
+  }
+
+  .sheen-sweep {
+    background: linear-gradient(100deg, transparent 20%, oklch(100% 0 0 / 0.055) 42%, transparent 64%);
+    background-size: 220% 100%;
+    animation: sheen-sweep 7s ease-in-out infinite;
+  }
+
+  .msg-highlight {
+    border-radius: 22px;
+    animation: msg-highlight 2.8s ease-out 1;
+  }
+
+  .welcome-orb::before {
+    position: absolute;
+    inset: -14px;
+    border: 1px solid var(--leaf-300);
     border-radius: 999px;
-    background: transparent;
+    content: "";
+    opacity: 0.55;
+    transform: rotate(-8deg) scaleX(1.05);
   }
 
-  .goal-range::-webkit-slider-thumb {
-    width: 20px;
-    height: 20px;
-    margin-top: -8px;
-    appearance: none;
-    border: 4px solid var(--surface);
+  .welcome-orb::after {
+    position: absolute;
+    inset: -28px -34px -22px -20px;
+    border: 1px solid var(--line);
     border-radius: 50%;
-    background: var(--primary);
-    box-shadow: 0 0 0 1px var(--primary);
-  }
-
-  .goal-range::-moz-range-track {
-    height: 4px;
-    border-radius: 999px;
-    background: transparent;
-  }
-
-  .goal-range::-moz-range-thumb {
-    width: 14px;
-    height: 14px;
-    border: 4px solid var(--surface);
-    border-radius: 50%;
-    background: var(--primary);
-    box-shadow: 0 0 0 1px var(--primary);
-  }
-
-  .goal-range:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
-    border-radius: 999px;
+    content: "";
+    opacity: 0.7;
+    transform: rotate(12deg);
   }
 }
 
-/* 提示里的“前往今日”等操作也是真实按钮，保证移动端触控目标不小于 44px。 */
+@keyframes msg-rise {
+  from {
+    opacity: 0;
+    transform: translateY(9px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes thinking-bounce {
+  0%, 60%, 100% {
+    opacity: 0.32;
+    transform: translateY(0);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+
+@keyframes soft-shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-3px); }
+  75% { transform: translateX(3px); }
+}
+
+@keyframes badge-pop {
+  from { opacity: 0; transform: scale(0.6); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes sheen-sweep {
+  0%, 55% { background-position: 160% 0; }
+  100% { background-position: -80% 0; }
+}
+
+@keyframes bell-sway {
+  0%, 86%, 100% { transform: rotate(0deg); }
+  90% { transform: rotate(9deg); }
+  94% { transform: rotate(-7deg); }
+  97% { transform: rotate(4deg); }
+}
+
+@keyframes msg-highlight {
+  0% {
+    background-color: oklch(92% 0.06 140 / 0.9);
+    box-shadow: 0 0 0 3px oklch(72% 0.09 140 / 0.45);
+  }
+  55% {
+    background-color: oklch(94% 0.04 140 / 0.5);
+    box-shadow: 0 0 0 2px oklch(72% 0.09 140 / 0.2);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+/* sonner：纸面、大圆角、可读换行 */
+[data-sonner-toaster] [data-sonner-toast] {
+  border-radius: 16px !important;
+  font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif !important;
+  overflow-wrap: anywhere;
+}
+
+[data-sonner-toast] [data-title],
+[data-sonner-toast] [data-description] {
+  overflow-wrap: anywhere;
+}
+
 [data-sonner-toast][data-styled="true"] [data-button] {
   height: auto !important;
   min-height: 2.75rem !important;
@@ -179,9 +452,50 @@
   white-space: nowrap;
 }
 
-[data-sonner-toast] [data-title],
-[data-sonner-toast] [data-description] {
-  overflow-wrap: anywhere;
+/* 日历日格：颜色外辅以数字、圆点与下方文字清单 */
+.cal-day {
+  position: relative;
+  display: flex;
+  aspect-ratio: 1 / 1;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  color: var(--ink-600);
+  font-variant-numeric: tabular-nums lining-nums;
+  transition: transform 140ms ease, background-color 140ms ease;
+}
+
+.cal-day[data-recorded="true"] {
+  color: var(--cal-fg);
+  background: var(--cal-bg);
+}
+
+.cal-day[data-level="0"] { --cal-bg: var(--cal-0-bg); --cal-fg: var(--cal-0-fg); }
+.cal-day[data-level="1"] { --cal-bg: var(--cal-1-bg); --cal-fg: var(--cal-1-fg); }
+.cal-day[data-level="2"] { --cal-bg: var(--cal-2-bg); --cal-fg: var(--cal-2-fg); }
+.cal-day[data-level="3"] { --cal-bg: var(--cal-3-bg); --cal-fg: var(--cal-3-fg); }
+.cal-day[data-level="4"] { --cal-bg: var(--cal-4-bg); --cal-fg: var(--cal-4-fg); }
+
+.cal-day[data-today="true"] {
+  border-color: var(--clay-500);
+  box-shadow: inset 0 0 0 1px var(--clay-500);
+}
+
+@media (hover: hover) {
+  .cal-day[data-recorded="true"]:hover {
+    transform: translateY(-1px);
+  }
+}
+
+@media (max-width: 380px) {
+  .cal-day {
+    border-radius: 10px;
+    font-size: 12px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

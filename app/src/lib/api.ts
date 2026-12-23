@@ -1,4 +1,26 @@
-import type { AddressDraft, AddressEntry, AuthSession } from '@/types'
+import type {
+  AssistantActionName,
+  AuthSession,
+  ChatPageData,
+  NotificationFeed,
+  NotificationView,
+  RawAssistantBlock,
+  RecordCardProps,
+  RecordDetail,
+  RecordFull,
+  UserMessage,
+} from '@/types'
+import {
+  isRecord,
+  malformed,
+  normalizeAssistantMessage,
+  normalizeChatPage,
+  normalizeNotification,
+  normalizeNotificationFeed,
+  normalizeRecordDetail,
+  normalizeRecordFull,
+  normalizeUserMessage,
+} from '@/lib/normalize'
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8001').replace(/\/$/, '')
 
@@ -15,8 +37,8 @@ export class ApiError extends Error {
   code?: string
   fields?: Record<string, string>
 
-  constructor(status: number, body?: ApiErrorBody) {
-    super(body?.error?.message || `请求失败（${status}）`)
+  constructor(status: number, body?: ApiErrorBody, fallbackMessage?: string) {
+    super(body?.error?.message || fallbackMessage || `请求失败（${status}）`)
     this.name = 'ApiError'
     this.status = status
     this.code = body?.error?.code
@@ -24,11 +46,45 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, options: {
-  method?: 'GET' | 'POST' | 'PUT' | 'DELETE'
+export function isUnauthorizedError(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 401
+}
+
+type UnauthorizedHandler = () => void
+let unauthorizedHandler: UnauthorizedHandler | null = null
+let lastUnauthorizedAt = 0
+
+/** AuthProvider 注册：带 token 的请求收到 401 时退出登录并提示重新登录。 */
+export function setUnauthorizedHandler(handler: UnauthorizedHandler): () => void {
+  unauthorizedHandler = handler
+  return () => {
+    if (unauthorizedHandler === handler) unauthorizedHandler = null
+  }
+}
+
+function notifyUnauthorized() {
+  const now = Date.now()
+  if (now - lastUnauthorizedAt < 2500) return
+  lastUnauthorizedAt = now
+  unauthorizedHandler?.()
+}
+
+type Method = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
+
+interface RequestOptions {
+  method?: Method
   token?: string
   body?: unknown
-} = {}): Promise<T> {
+  timeoutMs?: number
+}
+
+const DEFAULT_TIMEOUT_MS = 20_000
+const SEND_TIMEOUT_MS = 90_000
+
+async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const controller = new AbortController()
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs)
   let response: Response
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
@@ -39,120 +95,216 @@ async function request<T>(path: string, options: {
         ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}),
       },
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      signal: controller.signal,
     })
-  } catch {
-    throw new ApiError(0, { error: { code: 'NETWORK_ERROR', message: '无法连接服务器，请检查网络或后端服务。' } })
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw new ApiError(0, { error: { code: 'TIMEOUT', message: timeoutMs >= SEND_TIMEOUT_MS ? '等待回复的时间有点久，请稍后重试。' : '请求超时，请稍后重试。' } })
+    }
+    throw new ApiError(0, { error: { code: 'NETWORK_ERROR', message: '无法连接服务器，请检查网络后重试。' } })
+  } finally {
+    window.clearTimeout(timer)
   }
 
-  const text = await response.text()
+  const rawText = await response.text().catch(() => '')
   let payload: unknown = null
-  if (text) {
-    try { payload = JSON.parse(text) } catch { payload = null }
+  if (rawText) {
+    try { payload = JSON.parse(rawText) } catch { payload = null }
   }
-  if (!response.ok) throw new ApiError(response.status, (payload || undefined) as ApiErrorBody | undefined)
+  if (!response.ok) {
+    const body = isRecord(payload) ? (payload as ApiErrorBody) : undefined
+    if (response.status === 401 && options.token) notifyUnauthorized()
+    throw new ApiError(response.status, body)
+  }
   return payload as T
+}
+
+function dataOf(payload: unknown): unknown {
+  if (!isRecord(payload)) throw malformed()
+  return payload.data
+}
+
+function recordOf(payload: unknown): Record<string, unknown> {
+  const data = dataOf(payload)
+  if (!isRecord(data)) throw malformed()
+  return data
 }
 
 interface AuthResponse {
   data: AuthSession
 }
 
-export async function loginRequest(username: string, password: string) {
+export async function loginRequest(username: string, password: string): Promise<AuthSession> {
   const response = await request<AuthResponse>('/api/v1/auth/login', {
     method: 'POST',
     body: { username, password },
   })
+  if (!isRecord(response) || !isRecord(response.data)) throw malformed('登录响应格式异常，请稍后重试。')
   return response.data
 }
 
-export async function registerRequest(username: string, password: string, displayName: string) {
+export async function registerRequest(username: string, password: string, displayName: string): Promise<AuthSession> {
   const response = await request<AuthResponse>('/api/v1/auth/register', {
     method: 'POST',
     body: { username, password, displayName: displayName || username },
   })
+  if (!isRecord(response) || !isRecord(response.data)) throw malformed('注册响应格式异常，请稍后重试。')
   return response.data
 }
 
-export async function listAddressesRequest(token: string) {
-  const response = await request<{ data: AddressEntry[] }>('/api/v1/addresses', { token })
-  return response.data
+// ---------------------------------------------------------------------------
+// 聊天
+// ---------------------------------------------------------------------------
+
+export async function fetchMessagesRequest(
+  token: string,
+  options: { limit?: number; before?: string | null } = {},
+): Promise<ChatPageData> {
+  const params = new URLSearchParams({ limit: String(options.limit ?? 30) })
+  if (options.before) params.set('before', options.before)
+  const response = await request<unknown>(`/api/v1/chat/messages?${params.toString()}`, { token })
+  return normalizeChatPage(dataOf(response))
 }
 
-export async function createAddressRequest(token: string, draft: AddressDraft) {
-  const response = await request<{ data: AddressEntry }>('/api/v1/addresses', {
-    method: 'POST', token, body: draft,
+export interface SendMessageResult {
+  userMessage: UserMessage | null
+  assistantMessage: NonNullable<ReturnType<typeof normalizeAssistantMessage>>
+}
+
+export async function sendMessageRequest(
+  token: string,
+  payload: { content: string; clientMessageId: string },
+): Promise<SendMessageResult> {
+  const response = await request<unknown>('/api/v1/chat/messages', {
+    method: 'POST',
+    token,
+    body: payload,
+    timeoutMs: SEND_TIMEOUT_MS,
   })
-  return response.data
+  const data = recordOf(response)
+  const assistantMessage = normalizeAssistantMessage(data.assistantMessage)
+  if (!assistantMessage) throw malformed('回复内容暂时无法读取，请重试。')
+  return { userMessage: normalizeUserMessage(data.userMessage), assistantMessage }
 }
 
-export async function updateAddressRequest(token: string, id: string, draft: AddressDraft) {
-  const response = await request<{ data: AddressEntry }>(`/api/v1/addresses/${id}`, {
-    method: 'PUT', token, body: draft,
+// ---------------------------------------------------------------------------
+// 完整记录（聊天内编辑面板）
+// ---------------------------------------------------------------------------
+
+export async function fetchRecordRequest(token: string, recordId: string): Promise<RecordDetail> {
+  const response = await request<unknown>(`/api/v1/records/${encodeURIComponent(recordId)}`, { token })
+  return normalizeRecordDetail(dataOf(response))
+}
+
+export interface PatchRecordResult {
+  record: RecordFull
+  /** 服务端规范化 card；若缺失，由调用方根据 record 合成并保留旧动作。 */
+  card: RecordCardProps | null
+}
+
+export async function patchRecordRequest(
+  token: string,
+  recordId: string,
+  payload: { expectedVersion: number; changes: Record<string, unknown> },
+): Promise<PatchRecordResult> {
+  // 与后端 backend-core 实际契约对齐：PATCH body 为扁平字段 {expectedVersion, ...changes}，拒绝多余 changes 包装。
+  const response = await request<unknown>(`/api/v1/records/${encodeURIComponent(recordId)}`, {
+    method: 'PATCH',
+    token,
+    body: { expectedVersion: payload.expectedVersion, ...payload.changes },
   })
-  return response.data
+  const data = recordOf(response)
+  const record = normalizeRecordFull(data.record)
+  if (!record) throw malformed('保存结果暂时无法读取，请刷新后查看。')
+  const card = isRecord(data.card) ? (data.card as unknown as RecordCardProps) : null
+  return { record, card }
 }
 
-export function deleteAddressRequest(token: string, id: string) {
-  return request<null>(`/api/v1/addresses/${id}`, { method: 'DELETE', token })
+// ---------------------------------------------------------------------------
+// 受控动作：撤销、提醒取消、确认 / 取消待确认动作
+// ---------------------------------------------------------------------------
+
+export interface AssistantActionPayload {
+  action: AssistantActionName
+  targetId?: string
+  clientActionId: string
+  expectedVersion?: number
+  confirmId?: string
 }
 
-/** 后端 workspace 请求体：严格按契约只包含允许的字段（extra="forbid"）。 */
-export interface WorkspaceGoalPayload {
-  id: string
-  title: string
-  why: string
-  targetDate?: string
-  progress: number
-  nextAction: string
-  createdAt: string
-}
-
-export interface WorkspaceActionPayload {
-  id: string
-  title: string
-  date: string
-  goalId?: string
-  completed: boolean
-  createdAt: string
-  completedAt?: string
-  isDailyFocus: boolean
-  fromGoalNextAction: boolean
-}
-
-export interface WorkspaceReflectionPayload {
-  date: string
-  win: string
-  lesson: string
-  nextStep: string
-}
-
-export interface WorkspacePutPayload {
-  baseRevision: number
-  goals: WorkspaceGoalPayload[]
-  actions: WorkspaceActionPayload[]
-  reflections: WorkspaceReflectionPayload[]
-}
-
-/** GET/PUT 成功响应的 data：服务端快照（reflection 的 updatedAt 由服务端写入）。 */
-export interface WorkspaceSnapshot {
-  version: 3
-  revision: number
-  updatedAt: string | null
-  goals: WorkspaceGoalPayload[]
-  actions: WorkspaceActionPayload[]
-  reflections: Array<WorkspaceReflectionPayload & { updatedAt: string }>
-}
-
-export async function getWorkspaceRequest(token: string): Promise<WorkspaceSnapshot> {
-  const response = await request<{ data: WorkspaceSnapshot }>('/api/v1/workspace', { token })
-  return response.data
-}
-
-export async function putWorkspaceRequest(token: string, payload: WorkspacePutPayload): Promise<WorkspaceSnapshot> {
-  const response = await request<{ data: WorkspaceSnapshot }>('/api/v1/workspace', {
-    method: 'PUT',
+export async function postAssistantActionRequest(
+  token: string,
+  payload: AssistantActionPayload,
+): Promise<Record<string, unknown>> {
+  const response = await request<unknown>('/api/v1/assistant-actions', {
+    method: 'POST',
     token,
     body: payload,
   })
-  return response.data
+  const data = dataOf(response)
+  return isRecord(data) ? data : {}
+}
+
+// ---------------------------------------------------------------------------
+// 通知
+// ---------------------------------------------------------------------------
+
+export async function fetchNotificationsRequest(token: string, limit = 20): Promise<NotificationFeed> {
+  const response = await request<unknown>(`/api/v1/notifications?limit=${limit}`, { token })
+  return normalizeNotificationFeed(dataOf(response))
+}
+
+export async function markNotificationReadRequest(token: string, id: string): Promise<Record<string, unknown>> {
+  const response = await request<unknown>(`/api/v1/notifications/${encodeURIComponent(id)}/read`, {
+    method: 'POST',
+    token,
+  })
+  const data = dataOf(response)
+  return isRecord(data) ? data : {}
+}
+
+export interface NotificationPatchPayload {
+  expectedVersion?: number
+  changes: { title?: string; deliverOn?: string; localTime?: string }
+}
+
+export async function patchNotificationRequest(
+  token: string,
+  id: string,
+  payload: NotificationPatchPayload,
+): Promise<NotificationView> {
+  const response = await request<unknown>(`/api/v1/notifications/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    token,
+    body: payload,
+  })
+  const data = recordOf(response)
+  const notification = normalizeNotification(data.notification)
+  if (!notification) throw malformed('提醒更新结果暂时无法读取，请刷新后查看。')
+  return notification
+}
+
+/** 供通知点击定位聊天消息时使用：payload 中可能的受控引用键。 */
+export function referencedMessageIds(payload: Record<string, unknown>): string[] {
+  const ids: string[] = []
+  for (const key of ['assistantMessageId', 'chatMessageId', 'messageId', 'replyToMessageId']) {
+    const value = payload[key]
+    if (typeof value === 'string' && value.trim()) ids.push(value.trim())
+  }
+  return ids
+}
+
+/** 读取 payload.blocks（如存在）；块的合法性仍由前端注册表逐块校验。 */
+export function payloadBlocks(payload: Record<string, unknown>): RawAssistantBlock[] {
+  if (!Array.isArray(payload.blocks)) return []
+  const blocks: RawAssistantBlock[] = []
+  payload.blocks.forEach((raw: unknown, index: number) => {
+    if (!isRecord(raw)) return
+    const type = typeof raw.type === 'string' ? raw.type.trim() : ''
+    if (!type) return
+    const id = typeof raw.id === 'string' && raw.id ? raw.id : `notice-block-${index}-${type}`
+    const schemaVersion = typeof raw.schemaVersion === 'number' && Number.isFinite(raw.schemaVersion) ? raw.schemaVersion : undefined
+    blocks.push({ id, type, ...(schemaVersion !== undefined ? { schemaVersion } : {}), props: raw.props })
+  })
+  return blocks
 }

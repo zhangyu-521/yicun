@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { loginRequest, registerRequest } from '@/lib/api'
+import { toast } from 'sonner'
+import { loginRequest, registerRequest, setUnauthorizedHandler } from '@/lib/api'
 import type { AuthSession } from '@/types'
 
 const AUTH_KEY = 'yicun.auth-session.v1'
@@ -9,7 +10,7 @@ function loadSession(): AuthSession | null {
     const raw = localStorage.getItem(AUTH_KEY)
     if (!raw) return null
     const session = JSON.parse(raw) as AuthSession
-    if (!session.token || !session.user?.id || Date.parse(session.expiresAt) <= Date.now()) {
+    if (!session.token || !session.user?.id || !Number.isFinite(Date.parse(session.expiresAt)) || Date.parse(session.expiresAt) <= Date.now()) {
       localStorage.removeItem(AUTH_KEY)
       return null
     }
@@ -50,10 +51,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSession(null)
   }, [])
 
+  // 带 token 的任意 API 返回 401：清会话并提示重新登录。
+  useEffect(() => setUnauthorizedHandler(() => {
+    localStorage.removeItem(AUTH_KEY)
+    setSession(null)
+    toast.error('登录状态已失效，请重新登录。')
+  }), [])
+
   useEffect(() => {
     if (!session) return
     const remaining = Date.parse(session.expiresAt) - Date.now()
-    const timer = window.setTimeout(logout, Math.max(0, Math.min(remaining, 2_147_483_647)))
+    const timer = window.setTimeout(() => {
+      logout()
+      toast.message('登录已过期，请重新登录。')
+    }, Math.max(0, Math.min(remaining, 2_147_483_647)))
     return () => window.clearTimeout(timer)
   }, [session, logout])
 

@@ -14,9 +14,9 @@ export default defineConfig({
       includeAssets: ['icons/icon-192.png', 'icons/icon-512.png'],
       manifest: {
         id: './',
-        name: '一寸 · 个人赋能系统',
+        name: '一寸 · 聊天式个人记录',
         short_name: '一寸',
-        description: '把目标、行动与复盘，变成每天向前的一小步。',
+        description: '把今天的事说给一寸听：一句话记录、统计与提醒，都在同一个聊天框里。',
         lang: 'zh-CN',
         start_url: './#/',
         scope: './',
@@ -29,8 +29,16 @@ export default defineConfig({
         ],
       },
       workbox: {
+        // 只缓存应用壳与静态资源；需鉴权的 API 响应不进 Service Worker 缓存，避免跨账号回放。
         navigateFallback: 'index.html',
+        navigateFallbackDenylist: [/^\/api\//],
         maximumFileSizeToCacheInBytes: 2_000_000,
+        runtimeCaching: [
+          {
+            urlPattern: ({ url }) => url.pathname.startsWith('/api/'),
+            handler: 'NetworkOnly',
+          },
+        ],
       },
     }),
   ],

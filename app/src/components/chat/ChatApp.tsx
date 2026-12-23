@@ -1,0 +1,659 @@
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
+import {
+  Bell,
+  BellRing,
+  CloudOff,
+  Dumbbell,
+  Leaf,
+  LoaderCircle,
+  LogIn,
+  LogOut,
+  ReceiptText,
+  RefreshCw,
+  UserRound,
+} from 'lucide-react'
+import { toast } from 'sonner'
+import { useAuth } from '@/store/AuthContext'
+import { useChat } from '@/hooks/useChat'
+import { useNotifications } from '@/hooks/useNotifications'
+import { AuthDialog } from '@/components/AuthDialog'
+import { Composer } from '@/components/chat/Composer'
+import { MessageItem } from '@/components/chat/MessageItem'
+import { ThinkingIndicator } from '@/components/chat/ThinkingIndicator'
+import { NotificationSheet } from '@/components/chat/NotificationSheet'
+import { RecordEditDialog } from '@/components/chat/RecordEditDialog'
+import { ReminderEditDialog } from '@/components/chat/ReminderEditDialog'
+import type {
+  AuthSession,
+  NotificationView,
+} from '@/types'
+import type { BlockContext, ReminderBlockModel } from '@/lib/blocks'
+import { clampText } from '@/lib/format'
+import { cn } from '@/lib/utils'
+
+const EXAMPLES = [
+  { text: '今天跑步 30 分钟，5 公里', icon: Dumbbell },
+  { text: '午饭花了 35 元', icon: ReceiptText },
+  { text: '明晚 9 点提醒我记账', icon: BellRing },
+] as const
+
+/**
+ * 外层只负责登录弹窗与“登录前输入/点击的待发送内容”。
+ * 真正的工作区按 userId 重新挂载：切换账号或退出时不会带上上一账号的任何聊天/通知/草稿。
+ */
+export function ChatApp() {
+  const { session } = useAuth()
+  const [authOpen, setAuthOpen] = useState(false)
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login')
+  const [pendingIntent, setPendingIntent] = useState<string | null>(null)
+
+  const requestAuth = useCallback((text?: string, mode: 'login' | 'register' = 'login') => {
+    if (typeof text === 'string' && text.trim()) setPendingIntent(text)
+    setAuthMode(mode)
+    setAuthOpen(true)
+  }, [])
+  const consumePending = useCallback(() => setPendingIntent(null), [])
+  const cancelAuth = useCallback(() => setPendingIntent(null), [])
+
+  return (
+    <>
+      <ChatWorkspace
+        key={session?.user.id ?? 'guest'}
+        session={session}
+        pendingIntent={pendingIntent}
+        onConsumePending={consumePending}
+        onRequestAuth={requestAuth}
+      />
+      <AuthDialog
+        open={authOpen}
+        onOpenChange={setAuthOpen}
+        onCancel={cancelAuth}
+        initialMode={authMode}
+      />
+    </>
+  )
+}
+
+interface ChatWorkspaceProps {
+  session: AuthSession | null
+  pendingIntent: string | null
+  onConsumePending: () => void
+  onRequestAuth: (text?: string, mode?: 'login' | 'register') => void
+}
+
+function ChatWorkspace({ session, pendingIntent, onConsumePending, onRequestAuth }: ChatWorkspaceProps) {
+  const { logout } = useAuth()
+  const token = session?.token ?? null
+  const chat = useChat(token)
+  const notifications = useNotifications(token)
+
+  const [draft, setDraft] = useState('')
+  const [sheetOpen, setSheetOpen] = useState(false)
+  const [reminderEditing, setReminderEditing] = useState<ReminderBlockModel | null>(null)
+  const [atBottom, setAtBottom] = useState(true)
+  const [unseenCount, setUnseenCount] = useState(0)
+
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const nearBottomRef = useRef(true)
+  const lastTimelineIdRef = useRef<string | null>(null)
+  const initialScrollDoneRef = useRef(false)
+  const forceScrollRef = useRef(false)
+  const autoSentRef = useRef(false)
+  const preserveRef = useRef<{ prevHeight: number; prevTop: number } | null>(null)
+
+  const timeline = chat.timeline
+  const timelineLength = timeline.length
+  const lastEntry = timeline[timelineLength - 1] ?? null
+  const lastId = lastEntry?.id ?? null
+
+  function smoothBehavior(): ScrollBehavior {
+    try {
+      return window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+    } catch {
+      return 'smooth'
+    }
+  }
+
+  function scrollToBottom(behavior?: ScrollBehavior) {
+    const element = scrollRef.current
+    if (!element) return
+    nearBottomRef.current = true
+    setAtBottom(true)
+    setUnseenCount(0)
+    element.scrollTo({ top: element.scrollHeight, behavior: behavior ?? smoothBehavior() })
+  }
+
+  function handleScroll() {
+    const element = scrollRef.current
+    if (!element) return
+    const near = element.scrollHeight - element.scrollTop - element.clientHeight < 140
+    nearBottomRef.current = near
+    setAtBottom((current) => (current === near ? current : near))
+    if (near) setUnseenCount((count) => (count === 0 ? count : 0))
+  }
+
+  // 初始加载完成后滚到最近消息；新用户消息/通知到达时滚到底；助手回复仅在用户接近底部时跟随。
+  useEffect(() => {
+    if (forceScrollRef.current) {
+      forceScrollRef.current = false
+      lastTimelineIdRef.current = lastId
+      scrollToBottom()
+      return
+    }
+    if (lastId === lastTimelineIdRef.current) return
+    lastTimelineIdRef.current = lastId
+    if (!lastEntry || chat.highlight) return
+    if (!initialScrollDoneRef.current) {
+      initialScrollDoneRef.current = true
+      const element = scrollRef.current
+      if (element) element.scrollTop = element.scrollHeight
+      nearBottomRef.current = true
+      return
+    }
+    if ('kind' in lastEntry) {
+      scrollToBottom()
+      return
+    }
+    if (lastEntry.role === 'user') {
+      if (lastEntry.delivery === 'sending') {
+        scrollToBottom()
+        return
+      }
+      return
+    }
+    if (lastEntry.role === 'assistant') {
+      if (nearBottomRef.current) scrollToBottom()
+      else setUnseenCount((count) => count + 1)
+    }
+    // scrollToBottom 只读写 ref 与滚动容器，不参与依赖比较。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [timeline, chat.highlight])
+
+  // 通知定位到某条消息时：滚动到该消息并短暂高亮。
+  useEffect(() => {
+    if (!chat.highlight) return
+    const container = scrollRef.current
+    if (!container) return
+    const target = container.querySelector<HTMLElement>(`[data-timeline-id="${CSS.escape(chat.highlight.id)}"]`)
+    target?.scrollIntoView({ block: 'center', behavior: smoothBehavior() })
+  }, [chat.highlight, timeline])
+
+  // 加载更早历史后恢复阅读位置（不跳回底部）。
+  useLayoutEffect(() => {
+    const preserve = preserveRef.current
+    const element = scrollRef.current
+    if (!preserve || !element) return
+    preserveRef.current = null
+    element.scrollTop = preserve.prevTop + (element.scrollHeight - preserve.prevHeight)
+  }, [chat.messages])
+
+  // 登录成功后，自动发送登录前输入/点击的那句话。
+  useEffect(() => {
+    if (!token || chat.loading || !pendingIntent || autoSentRef.current) return
+    autoSentRef.current = true
+    const text = pendingIntent
+    onConsumePending()
+    setDraft('')
+    forceScrollRef.current = true
+    nearBottomRef.current = true
+    chat.send(text)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, chat.loading, pendingIntent, onConsumePending])
+
+  function submitText(raw: string, options: { clearDraft: boolean }) {
+    const text = raw.trim()
+    if (!text) return
+    if (!session) {
+      setDraft(raw)
+      onRequestAuth(text, 'login')
+      return
+    }
+    if (chat.sending) return
+    forceScrollRef.current = true
+    nearBottomRef.current = true
+    const accepted = chat.send(text)
+    if (accepted && options.clearDraft) setDraft('')
+    if (!accepted) forceScrollRef.current = false
+  }
+
+  function handleExample(text: string) {
+    if (!session) {
+      setDraft(text)
+      onRequestAuth(text, 'login')
+      return
+    }
+    // 直接发送示例；保留用户自己在输入框里打了一半的草稿。
+    submitText(text, { clearDraft: false })
+  }
+
+  function handleComposerSend(raw: string) {
+    submitText(raw, { clearDraft: true })
+  }
+
+  function handleRetry(clientMessageId: string) {
+    if (chat.sending || !chat.online) return
+    forceScrollRef.current = true
+    nearBottomRef.current = true
+    scrollToBottom()
+    chat.retryMessage(clientMessageId)
+  }
+
+  async function handleLoadEarlier() {
+    if (chat.loadingEarlier) return
+    const element = scrollRef.current
+    if (!element) return
+    const preserve = { prevHeight: element.scrollHeight, prevTop: element.scrollTop }
+    preserveRef.current = preserve
+    const ok = await chat.loadEarlier()
+    if (!ok) {
+      if (preserveRef.current === preserve) preserveRef.current = null
+      return
+    }
+    window.setTimeout(() => {
+      if (preserveRef.current === preserve) preserveRef.current = null
+    }, 500)
+  }
+
+  function handleSuggestion(prompt: string) {
+    if (chat.sending || chat.acting || !chat.online) return
+    if (!session) {
+      setDraft(prompt)
+      onRequestAuth(prompt, 'login')
+      return
+    }
+    forceScrollRef.current = true
+    nearBottomRef.current = true
+    const accepted = chat.send(prompt)
+    if (!accepted) forceScrollRef.current = false
+  }
+
+  function handleLogout() {
+    logout()
+    toast.success('已退出登录。')
+  }
+
+  async function handleOpenNotification(notification: NotificationView) {
+    setSheetOpen(false)
+    const located = await chat.revealNotification(notification)
+    if (located) {
+      const body = notification.body.trim()
+      toast.message(notification.title, {
+        description: body ? clampText(body, 96) : '已回到聊天，相关记录已为你定位。',
+      })
+    }
+  }
+
+  const ctx: BlockContext = {
+    token,
+    disabled: chat.sending || chat.acting || !chat.online || chat.loading,
+    onVoidRecord: async (recordId, expectedVersion) => chat.voidRecord(recordId, expectedVersion),
+    onEditRecord: (recordId) => { void chat.openEditor(recordId) },
+    onCancelReminder: async (notificationId, previous) => chat.cancelReminder(notificationId, previous),
+    onEditReminder: (props) => setReminderEditing(props),
+    onConfirmAction: async (confirmId, action, previous) => chat.confirmAction(confirmId, action, previous),
+    onSuggestion: handleSuggestion,
+  }
+
+  const unreadCount = notifications.unreadCount
+  const hasMessages = chat.messages.length > 0
+  const showEmpty = !chat.loading && !chat.loadError && timelineLength === 0
+  const showInitialLoading = Boolean(token) && chat.loading && timelineLength === 0
+  const showInitialError = Boolean(token) && !chat.loading && Boolean(chat.loadError) && timelineLength === 0
+
+  return (
+    <div className="relative mx-auto flex h-dvh w-full max-w-[860px] flex-col overflow-hidden">
+      <header className="header-fade relative z-20 shrink-0 border-b border-[var(--line-soft)]">
+        <div className="flex min-h-[60px] w-full items-center justify-between gap-2 px-4 pb-2.5 pt-[calc(env(safe-area-inset-top,0px)+10px)] sm:px-6">
+          <div className="flex min-w-0 shrink-0 items-center gap-2.5">
+            <span aria-hidden="true" className="leaf-seal grid size-9 shrink-0 place-items-center rounded-full">
+              <Leaf className="size-[17px] text-[var(--paper-50)]" />
+            </span>
+            <h1 className="font-display text-[25px] font-semibold leading-none tracking-[0.18em] text-[var(--foreground)]">
+              一寸
+            </h1>
+          </div>
+
+          <div className="flex min-w-0 shrink-0 items-center gap-0.5 sm:gap-1.5">
+            {session ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSheetOpen(true)
+                    void notifications.refresh()
+                  }}
+                  aria-label={unreadCount > 0 ? `通知，${unreadCount} 条未读` : '通知，没有未读'}
+                  aria-haspopup="dialog"
+                  title="通知"
+                  className="relative grid size-11 shrink-0 place-items-center rounded-full text-[var(--ink-600)] transition-colors hover:bg-[var(--nav-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+                >
+                  <Bell className="size-[19px]" aria-hidden="true" />
+                  {unreadCount > 0 && (
+                    <span
+                      key={unreadCount}
+                      aria-hidden="true"
+                      className="badge-pop absolute right-0 top-0.5 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-[var(--clay-600)] px-1 text-[10px] font-semibold leading-none text-[var(--paper-50)] shadow-[0_0_0_2px_var(--background)]"
+                    >
+                      {unreadCount > 99 ? '99+' : unreadCount}
+                    </span>
+                  )}
+                </button>
+                <span
+                  className="inline-flex min-h-11 min-w-0 max-w-[4.2rem] items-center gap-1 rounded-full px-1 text-[13px] text-[var(--ink-600)] sm:max-w-[12rem] sm:px-2"
+                  title={`当前账号：${session.user.displayName}（@${session.user.username}）`}
+                  aria-label={`当前账号：${session.user.displayName}（@${session.user.username}）`}
+                >
+                  <UserRound className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span className="truncate font-medium text-[var(--ink-900)]">{session.user.displayName}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  aria-label="退出登录"
+                  title="退出登录"
+                  className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-full px-2 text-[13px] font-medium text-[var(--ink-600)] transition-colors hover:bg-[var(--nav-hover)] hover:text-[var(--danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] sm:px-2.5"
+                >
+                  <LogOut className="size-4" aria-hidden="true" />
+                  <span>退出</span>
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onRequestAuth(undefined, 'login')}
+                aria-label="登录或注册"
+                className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full bg-[var(--primary)] px-4 text-[13px] font-medium text-[var(--primary-foreground)] shadow-[0_10px_20px_-14px_oklch(30%_0.07_155/0.8)] transition-all duration-200 hover:bg-[var(--leaf-700)] active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
+              >
+                <LogIn className="size-4" aria-hidden="true" />
+                登录
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      <div
+        ref={scrollRef}
+        onScroll={handleScroll}
+        tabIndex={-1}
+        role="log"
+        aria-label="与一寸的聊天记录"
+        aria-live="polite"
+        aria-relevant="additions text"
+        className="chat-scroll relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden focus:outline-none"
+      >
+        <div className="mx-auto flex min-h-full w-full flex-col px-3.5 pb-7 pt-5 sm:px-6 sm:pb-9 sm:pt-7">
+          {!session && (
+            <WelcomeState
+              authenticated={false}
+              onExample={handleExample}
+              onRequestAuth={() => onRequestAuth(undefined, 'login')}
+            />
+          )}
+
+          {session && showInitialLoading && <HistorySkeleton />}
+
+          {session && showInitialError && (
+            <div className="flex flex-1 items-center justify-center px-2 py-10">
+              <div role="alert" className="paper-card flex w-full max-w-[400px] flex-col items-center gap-3 px-6 py-8 text-center">
+                <span aria-hidden="true" className="grid size-12 place-items-center rounded-full bg-[var(--danger-soft)] text-[var(--danger)]">
+                  <CloudOff className="size-5" />
+                </span>
+                <p className="font-display text-[21px] font-semibold leading-snug text-[var(--foreground)]">聊天记录暂时没有加载出来</p>
+                <p className="break-words text-[13px] leading-6 text-[var(--ink-600)]">
+                  {chat.loadError || '可能是网络不太稳，稍后再试一次。'}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => { void chat.reload() }}
+                  className="mt-1 inline-flex min-h-11 items-center justify-center gap-1.5 rounded-full bg-[var(--primary)] px-5 text-sm font-medium text-[var(--primary-foreground)] transition-all hover:bg-[var(--leaf-700)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--surface)]"
+                >
+                  <RefreshCw className="size-3.5" aria-hidden="true" />
+                  重新加载
+                </button>
+              </div>
+            </div>
+          )}
+
+          {session && !chat.loading && !showInitialError && (
+            <>
+              {(hasMessages || chat.hasMore || chat.loadingEarlier || chat.earlierError) && timelineLength > 0 && (
+                <div className="mb-5 flex flex-col items-center gap-2">
+                  {chat.earlierError ? (
+                    <div role="alert" className="flex max-w-full flex-wrap items-center justify-center gap-x-3 gap-y-1.5 rounded-[14px] bg-[var(--danger-soft)] px-3.5 py-2 text-xs leading-5 text-[var(--danger)]">
+                      <span className="min-w-0 break-words">更早的消息没有加载出来：{chat.earlierError}</span>
+                      <button
+                        type="button"
+                        onClick={() => { void handleLoadEarlier() }}
+                        disabled={chat.loadingEarlier}
+                        className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-full bg-[var(--surface)] px-3.5 text-xs font-medium text-[var(--danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--danger)] disabled:opacity-50"
+                      >
+                        <RotateIcon spinning={chat.loadingEarlier} />
+                        重试
+                      </button>
+                    </div>
+                  ) : chat.hasMore ? (
+                    <button
+                      type="button"
+                      onClick={() => { void handleLoadEarlier() }}
+                      disabled={chat.loadingEarlier || chat.loading}
+                      aria-busy={chat.loadingEarlier || undefined}
+                      className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--surface)]/80 px-4 text-xs font-medium text-[var(--ink-600)] backdrop-blur-sm transition-all hover:border-[var(--line-strong)] hover:bg-[var(--surface)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] disabled:pointer-events-none disabled:opacity-55"
+                    >
+                      {chat.loadingEarlier
+                        ? <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
+                        : <RefreshCw className="size-3.5" aria-hidden="true" />}
+                      {chat.loadingEarlier ? '正在加载更早的消息…' : '加载更早的消息'}
+                    </button>
+                  ) : (
+                    <span className="inline-flex items-center gap-2 text-[11px] leading-5 tracking-[0.06em] text-[var(--ink-500)]">
+                      <span aria-hidden="true" className="h-px w-8 bg-[var(--line)]" />
+                      已经翻到最早的一页了
+                      <span aria-hidden="true" className="h-px w-8 bg-[var(--line)]" />
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {showEmpty && (
+                <WelcomeState
+                  authenticated={Boolean(session)}
+                  onExample={handleExample}
+                />
+              )}
+
+              {timelineLength > 0 && (
+                <div className="flex flex-col gap-5 sm:gap-6">
+                  {timeline.map((entry) => (
+                    <MessageItem
+                      key={entry.id}
+                      entry={entry}
+                      ctx={ctx}
+                      highlighted={chat.highlight?.id === entry.id}
+                      onRetry={handleRetry}
+                    />
+                  ))}
+                  {chat.sending && <ThinkingIndicator />}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+
+      <div className="composer-dock relative z-20 shrink-0">
+        {!atBottom && (
+          <div className="pointer-events-none absolute inset-x-0 -top-14 flex justify-center px-4">
+            <button
+              type="button"
+              onClick={() => scrollToBottom()}
+              className="pointer-events-auto inline-flex min-h-11 items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--surface-raised)]/95 px-4 text-xs font-medium text-[var(--leaf-700)] shadow-[var(--shadow-soft)] backdrop-blur-md transition-all hover:-translate-y-px hover:border-[var(--line-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+            >
+              {unseenCount > 0 ? (
+                <>
+                  <BellRing className="size-3.5" aria-hidden="true" />
+                  有 {unseenCount} 条新回复 · 回到最新
+                </>
+              ) : (
+                <>
+                  <span aria-hidden="true">↓</span>
+                  回到最新
+                </>
+              )}
+            </button>
+          </div>
+        )}
+        <Composer
+          value={draft}
+          onChange={setDraft}
+          onSend={handleComposerSend}
+          sending={chat.sending}
+          online={chat.online}
+          authenticated={Boolean(session)}
+        />
+      </div>
+
+      {session && (
+        <NotificationSheet
+          open={sheetOpen}
+          onOpenChange={setSheetOpen}
+          notifications={notifications.notifications}
+          unreadCount={unreadCount}
+          loading={notifications.loading}
+          refreshing={notifications.refreshing}
+          loaded={notifications.loaded}
+          error={notifications.error}
+          onRefresh={notifications.refresh}
+          onRead={notifications.markRead}
+          onOpenNotification={handleOpenNotification}
+        />
+      )}
+
+      <RecordEditDialog
+        editor={chat.editor}
+        online={chat.online}
+        onClose={chat.closeEditor}
+        onReload={chat.reloadEditor}
+        onSave={chat.saveRecordEdit}
+      />
+
+      <ReminderEditDialog
+        reminder={reminderEditing}
+        online={chat.online}
+        onClose={() => setReminderEditing(null)}
+        onSubmit={async (previous, changes) => {
+          const result = await chat.saveReminderEdit(previous, changes)
+          if (result.ok) setReminderEditing(null)
+          return result
+        }}
+      />
+    </div>
+  )
+}
+
+function RotateIcon({ spinning }: { spinning: boolean }) {
+  return <RefreshCw className={cn('size-3.5', spinning && 'animate-spin')} aria-hidden="true" />
+}
+
+function HistorySkeleton() {
+  return (
+    <div role="status" aria-live="polite" className="flex flex-1 flex-col gap-6 py-2">
+      <span className="sr-only">正在翻开你的聊天记录…</span>
+      <div className="flex items-start gap-2.5">
+        <span aria-hidden="true" className="leaf-seal grid size-8 shrink-0 place-items-center rounded-full opacity-70">
+          <span className="font-display text-[15px] font-semibold leading-none text-[var(--paper-50)]">寸</span>
+        </span>
+        <div className="min-w-0 flex-1 sm:max-w-[560px]">
+          <div className="h-3.5 w-2/3 animate-pulse rounded-full bg-[var(--paper-200)] motion-reduce:animate-none" />
+          <div className="mt-2.5 h-3 w-1/2 animate-pulse rounded-full bg-[var(--paper-100)] motion-reduce:animate-none" />
+        </div>
+      </div>
+      <div className="flex justify-end">
+        <div className="h-11 w-1/2 animate-pulse rounded-[22px] rounded-br-[7px] bg-[var(--leaf-100)]/80 motion-reduce:animate-none" />
+      </div>
+      <div className="flex items-start gap-2.5">
+        <span aria-hidden="true" className="leaf-seal grid size-8 shrink-0 place-items-center rounded-full opacity-70">
+          <span className="font-display text-[15px] font-semibold leading-none text-[var(--paper-50)]">寸</span>
+        </span>
+        <div className="paper-card min-w-0 flex-1 motion-reduce:animate-none sm:max-w-[620px]">
+          <div className="animate-pulse px-4 py-5 motion-reduce:animate-none">
+            <div className="h-3 w-1/3 rounded-full bg-[var(--paper-200)]" />
+            <div className="mt-4 h-5 w-3/5 rounded-full bg-[var(--paper-100)]" />
+            <div className="mt-4 h-16 w-full rounded-[14px] bg-[var(--paper-100)]/80" />
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function WelcomeState({
+  authenticated,
+  onExample,
+  onRequestAuth,
+}: {
+  authenticated: boolean
+  onExample: (text: string) => void
+  onRequestAuth?: () => void
+}) {
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center px-1 py-8 text-center sm:py-14">
+      <div className="welcome-orb relative mb-5 grid size-[72px] place-items-center rounded-full sm:size-[84px]">
+        <span aria-hidden="true" className="leaf-seal absolute inset-0 rounded-full" />
+        <Leaf className="relative size-7 text-[var(--paper-50)] sm:size-8" aria-hidden="true" />
+      </div>
+      <p className="text-[11px] font-medium uppercase tracking-[0.32em] text-[var(--leaf-700)]">
+        一寸 · 把日子轻轻记下
+      </p>
+      <h2 className="font-display mt-3 max-w-[19rem] break-words text-[28px] font-semibold leading-[1.3] tracking-[0.04em] text-[var(--foreground)] sm:max-w-none sm:text-[34px]">
+        {authenticated ? '说一句，就记下了。' : '把今天的事，说给一寸听。'}
+      </h2>
+      <p className="mt-3 max-w-[27rem] text-[13.5px] leading-[1.9] text-[var(--ink-600)] sm:text-sm">
+        {authenticated
+          ? '记录、统计和提醒，都可以直接开口。说的每件事只属于你的账号，不用去找功能或填表格。'
+          : '登录后，一句话就能记下一笔、问一句近况、设一个提醒。不登录不会保存任何内容。'}
+      </p>
+
+      <ul className="mt-6 grid w-full max-w-[440px] gap-2" aria-label="可以这样对我说">
+        {EXAMPLES.map(({ text, icon: Icon }, index) => (
+          <li key={text} className="msg-rise" style={{ animationDelay: `${80 + index * 70}ms` }}>
+            <button
+              type="button"
+              onClick={() => onExample(text)}
+              aria-label={authenticated ? `直接发送：${text}` : `示例：${text}，点击后登录`}
+              className="group flex min-h-[52px] w-full items-center gap-3 rounded-[16px] border border-[var(--line)] bg-[var(--surface)]/82 px-4 py-2.5 text-left shadow-[0_10px_24px_-24px_oklch(29%_0.035_155/0.4)] transition-all duration-200 hover:-translate-y-px hover:border-[var(--leaf-700)]/25 hover:bg-[var(--surface-raised)] hover:shadow-[var(--shadow-soft)] active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
+            >
+              <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-[11px] bg-[var(--leaf-100)] text-[var(--leaf-700)] transition-colors group-hover:bg-[var(--leaf-700)] group-hover:text-[var(--paper-50)]">
+                <Icon className="size-4" />
+              </span>
+              <span className="min-w-0 flex-1 break-words text-[14.5px] font-medium leading-6 text-[var(--ink-900)]">
+                「{text}」
+              </span>
+              <span aria-hidden="true" className="shrink-0 text-[16px] leading-none text-[var(--ink-500)] opacity-0 transition-all duration-200 group-hover:translate-x-0.5 group-hover:opacity-100">→</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+
+      <p className="mt-4 text-[11px] leading-5 text-[var(--ink-500)]">
+        {authenticated ? '也可以随便说，不限于这些例子。' : '点示例或直接输入，会先请你登录或注册。'}
+      </p>
+      {!authenticated && onRequestAuth && (
+        <button
+          type="button"
+          onClick={onRequestAuth}
+          className="mt-4 inline-flex min-h-11 items-center justify-center gap-1.5 rounded-full border border-[var(--leaf-700)]/22 bg-[var(--surface)]/80 px-5 text-[13px] font-medium text-[var(--leaf-700)] transition-all hover:border-[var(--leaf-700)]/35 hover:bg-[var(--mint-50)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
+        >
+          <LogIn className="size-3.5" aria-hidden="true" />
+          登录 / 注册
+        </button>
+      )}
+    </div>
+  )
+}

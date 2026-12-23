@@ -1,49 +1,4 @@
-export type EnergyLevel = 'low' | 'steady' | 'good' | 'high'
-
-export interface Goal {
-  id: string
-  title: string
-  why: string
-  targetDate?: string
-  progress: number
-  createdAt: string
-  nextAction: string
-}
-
-export interface ActionItem {
-  id: string
-  title: string
-  date: string
-  goalId?: string
-  completed: boolean
-  createdAt: string
-  completedAt?: string
-  isDailyFocus?: boolean
-  fromGoalNextAction?: boolean
-}
-
-export interface Reflection {
-  date: string
-  win: string
-  lesson: string
-  nextStep: string
-  updatedAt: string
-}
-
-export type AddressKind = 'hotel' | 'company' | 'other'
-
-export interface AddressEntry {
-  id: string
-  kind: AddressKind
-  name: string
-  phone: string
-  address: string
-  note: string
-  createdAt: string
-  updatedAt: string
-}
-
-export type AddressDraft = Omit<AddressEntry, 'id' | 'createdAt' | 'updatedAt'>
+/** 一寸 · 聊天式通用记录：前端领域类型。 */
 
 export interface User {
   id: string
@@ -61,65 +16,223 @@ export interface AuthSession {
   user: User
 }
 
-export interface AppState {
-  version: 3
-  goals: Goal[]
-  actions: ActionItem[]
-  addresses: AddressEntry[]
-  reflections: Reflection[]
-  energy: {
-    date: string
-    value: EnergyLevel
-  } | null
+export type RecordStatus = 'active' | 'voided'
+
+export interface RecordPrimary {
+  value: string
+  unit: string
+  display: string
 }
 
-/** 完成关键进展或来源目标下一步后，交给界面接续的下一步信息。 */
-export interface NextStepFollowUp {
-  kind: 'focus' | 'source'
-  actionId: string
-  actionTitle: string
-  goalId: string
-  goalTitle: string
-  /** 输入框的初始内容：旧下一步已清空时为空字符串，否则保留目标当前的新值。 */
-  initialNextAction: string
-  clearedOldNextAction: boolean
+export interface RecordMetricSummary {
+  key: string
+  label?: string
+  value: string
+  unit: string
+  display?: string
 }
 
-export interface RestoredNextStep {
-  goalId: string
-  goalTitle: string
-  nextAction: string
+export interface RecordAction {
+  name: string
+  label: string
+  style?: string
 }
 
-export type SetGoalNextActionResult =
-  | { ok: true; nextAction: string }
-  | { ok: false; error: string }
-
-export type AddGoalNextActionToTodayResult =
-  | { status: 'added'; action: ActionItem }
-  | { status: 'duplicate'; action: ActionItem }
-  | { status: 'unavailable'; reason: 'empty' | 'missing-goal' }
-
-export type DailyFocusResult =
-  | { ok: true; actionId: string; replacedActionId?: string }
-  | { ok: false; error: string }
-
-export type ToggleActionResult =
-  | { ok: false }
-  | { ok: true; actionId: string; completed: false; restoredNextAction?: RestoredNextStep }
-  | { ok: true; actionId: string; completed: true; followUp?: NextStepFollowUp }
-
-export type WorkspaceSyncStatus = 'guest' | 'syncing' | 'synced' | 'local-only' | 'conflict' | 'error'
-
-export interface SyncConflict {
-  kind: 'first-link' | 'stale-revision'
-  remoteRevision: number
-  /** 已转换为本地形状的云端工作区，仅用于计数与展示。 */
-  remote: {
-    goals: Goal[]
-    actions: ActionItem[]
-    reflections: Reflection[]
-  }
+/** 后端规范化的 record_card.props。 */
+export interface RecordCardProps {
+  recordId: string
+  kind: string
+  title: string
+  tags: string[]
+  occurredOn: string
+  status: RecordStatus
+  version: number
+  primary?: RecordPrimary
+  metrics?: RecordMetricSummary[]
+  category?: string
+  actions: RecordAction[]
+  /** 可选：服务端更新时间，用于标注“已修改”。 */
+  updatedAt?: string
+  createdAt?: string
+  /** 可选：服务端可给出种类展示名。 */
+  kindLabel?: string
 }
 
-export type SyncConflictChoice = 'use-cloud' | 'use-local'
+export type ConfirmStatus = 'pending' | 'confirmed' | 'cancelled' | 'expired' | 'executed'
+
+/** 后端规范化的 confirm.props。 */
+export interface ConfirmProps {
+  confirmId: string
+  title: string
+  summary: string
+  confirmLabel: string
+  cancelLabel: string
+  expiresAt: string
+  status: ConfirmStatus
+  /** 可选：服务端补充的终态说明。 */
+  message?: string
+}
+
+export type ReminderStatus = 'scheduled' | 'sent' | 'read' | 'cancelled' | 'failed'
+
+export interface ReminderAction {
+  name: 'cancel_notification' | 'edit_notification' | string
+  label?: string
+}
+
+/** 后端规范化的 reminder_card.props。 */
+export interface ReminderCardProps {
+  notificationId: string
+  title: string
+  body?: string
+  deliverAt: string
+  timezone: string
+  displayTime: string
+  status: ReminderStatus
+  actions?: ReminderAction[]
+  version?: number
+  /** 可选：仅用于编辑表单回填的本地日/时刻。 */
+  deliverOn?: string
+  localTime?: string
+  updatedAt?: string
+}
+
+export interface Suggestion {
+  label: string
+  prompt: string
+}
+
+export interface SuggestionChipsProps {
+  suggestions: Suggestion[]
+}
+
+/** 服务端返回的原始块；props 在渲染时逐块运行时校验。 */
+export interface RawAssistantBlock {
+  id: string
+  type: string
+  schemaVersion?: number
+  props: unknown
+}
+
+export interface AssistantMessage {
+  id: string
+  role: 'assistant'
+  text: string
+  status: string
+  blocks: RawAssistantBlock[]
+  replyToMessageId: string | null
+  createdAt: string
+}
+
+export interface UserMessage {
+  id: string
+  role: 'user'
+  content: string
+  clientMessageId?: string | null
+  createdAt: string
+  /** 仅前端使用：发送状态。 */
+  delivery?: 'sending' | 'sent' | 'failed'
+  error?: string
+}
+
+export type ChatMessage = UserMessage | AssistantMessage
+
+/** 点击通知但没有可定位的历史消息时，在同一时间线追加的站内通知消息（仅本地展示）。 */
+export interface NoticeMessage {
+  kind: 'notice'
+  id: string
+  sourceNotificationId: string
+  title: string
+  body: string
+  createdAt: string
+  /** 追加时锚定在哪条聊天消息之后；null 表示当时没有消息，排在最前。 */
+  afterMessageId: string | null
+  /** 本地追加时间（毫秒），用于同一锚点下的先后顺序。 */
+  appendedAt: number
+  /** 是否为新到达的提醒（用于视觉强调）。 */
+  unread?: boolean
+  blocks: RawAssistantBlock[]
+}
+
+export type TimelineEntry = ChatMessage | NoticeMessage
+
+export interface ChatPageData {
+  messages: ChatMessage[]
+  hasMore: boolean
+  nextCursor: string | null
+}
+
+/** 站内通知（NotificationView）。payload 保持 unknown，按安全解析器读取。 */
+export interface NotificationView {
+  id: string
+  title: string
+  body: string
+  payload: Record<string, unknown>
+  deliverAt: string
+  timezone: string
+  status: string
+  createdAt: string
+  sentAt?: string | null
+  readAt?: string | null
+  version?: number
+}
+
+export interface NotificationFeed {
+  notifications: NotificationView[]
+  unreadCount: number
+}
+
+export interface RecordMetricFull {
+  key: string
+  label?: string
+  value: string
+  unit: string
+}
+
+/** GET /records/{id} 返回的完整可编辑记录。 */
+export interface RecordFull {
+  id: string
+  kind: string
+  title: string
+  tags: string[]
+  occurredOn: string
+  localTime?: string | null
+  category?: string | null
+  primaryValue?: string | null
+  primaryUnit?: string | null
+  data: Record<string, unknown>
+  metrics: RecordMetricFull[]
+  version: number
+  status: RecordStatus
+  createdAt?: string
+  updatedAt?: string
+}
+
+export interface RecordKindInfo {
+  code: string
+  name: string
+  schemaConfig: Record<string, unknown> | null
+  statsConfig: Record<string, unknown> | null
+  isBuiltin?: boolean
+}
+
+export interface RecordDetail {
+  record: RecordFull
+  kind: RecordKindInfo | null
+}
+
+/** 编辑表单字段错误，键为表单字段名。 */
+export type FieldErrors = Record<string, string>
+
+export interface RecordEditResult {
+  ok: boolean
+  error?: string
+  fieldErrors?: FieldErrors
+}
+
+export type AssistantActionName =
+  | 'void_record'
+  | 'cancel_notification'
+  | 'confirm_pending_action'
+  | 'cancel_pending_action'
+  | 'edit_notification'

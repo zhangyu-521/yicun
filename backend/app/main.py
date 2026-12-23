@@ -4,11 +4,17 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 
-from app.api.routes.addresses import router as addresses_router
+from app.api.routes.assistant_actions import router as assistant_actions_router
 from app.api.routes.auth import router as auth_router
+from app.api.routes.chat import router as chat_router
 from app.api.routes.database import router as database_router
 from app.api.routes.health import router as health_router
-from app.api.routes.workspace import router as workspace_router
+from app.api.routes.notifications import (
+    push_router,
+    router as notifications_router,
+)
+from app.api.routes.record_kinds import router as record_kinds_router
+from app.api.routes.records import router as records_router
 from app.core.config import get_settings
 from app.core.errors import install_error_handlers
 from app.db.init_db import init_db
@@ -48,15 +54,25 @@ app.add_middleware(
         "http://127.0.0.1:5173",
     ],
     allow_credentials=False,
-    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization"],
 )
 
 app.include_router(auth_router, prefix="/api/v1/auth", tags=["auth"])
 app.include_router(health_router, prefix="/api/v1")
 app.include_router(database_router, prefix="/api/v1")
-app.include_router(addresses_router, prefix="/api/v1/addresses", tags=["addresses"])
-app.include_router(workspace_router, prefix="/api/v1/workspace", tags=["workspace"])
+app.include_router(record_kinds_router, prefix="/api/v1", tags=["records"])
+app.include_router(records_router, prefix="/api/v1/records", tags=["records"])
+app.include_router(
+    notifications_router,
+    prefix="/api/v1/notifications",
+    tags=["notifications"],
+)
+app.include_router(push_router, prefix="/api/v1/push", tags=["push"])
+app.include_router(chat_router, prefix="/api/v1/chat", tags=["chat"])
+app.include_router(
+    assistant_actions_router, prefix="/api/v1", tags=["assistant-actions"]
+)
 
 
 @app.get("/", tags=["system"])

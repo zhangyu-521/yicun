@@ -6,9 +6,10 @@ from sqlalchemy import create_engine, pool
 from app.core.config import get_settings
 from app.db.init_db import ensure_database
 from app.db.session import Base
-from app.models import address as _address  # noqa: F401
+from app.models import chat as _chat  # noqa: F401
+from app.models import notifications as _notifications  # noqa: F401
+from app.models import records as _records  # noqa: F401
 from app.models import user as _user  # noqa: F401
-from app.models import workspace as _workspace  # noqa: F401
 
 config = context.config
 if config.config_file_name is not None:

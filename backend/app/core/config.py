@@ -19,6 +19,12 @@ class Settings(BaseSettings):
     mysql_database: str = "fastapi_db"
     jwt_secret: str = "dev-only-change-me-1234567890abcd"
     seed_demo_data: bool = True
+    # LLM provider selection: empty = rule provider unless a key is configured.
+    llm_provider: str = ""
+    llm_api_key: str = ""
+    llm_base_url: str = "https://api.deepseek.com/v1"
+    llm_model: str = "deepseek-chat"
+    llm_timeout_seconds: float = 30.0
 
     def mysql_url(self, include_database: bool = True) -> URL:
         return URL.create(

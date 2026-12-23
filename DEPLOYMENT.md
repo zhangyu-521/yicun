@@ -7,6 +7,7 @@
 - MySQL：只监听 `127.0.0.1:3306`，应用数据库为 `yicun`。
 - 生产配置：`/etc/yicun/backend.env`，包含数据库密码和 JWT 密钥，不得提交到仓库。
 - 后端服务：`/etc/systemd/system/yicun-backend.service`。
+- 通知调度 worker：`/etc/systemd/system/yicun-worker.service`，独立于 Uvicorn 常驻，到点投递站内提醒；不要在每个 Web worker 内重复启动定时器。
 - 数据库备份：`/opt/yicun/backups/`。
 
 ## 日常发布
@@ -30,7 +31,7 @@ python scripts/deploy.py --target backend
 python scripts/deploy.py --target frontend
 ```
 
-脚本默认执行后端测试、生产前端构建、数据库备份、依赖安装、Alembic 迁移和服务健康检查。SSH 密码通过交互输入；也可在当前终端临时设置 `SERVER_PASSWORD`，不要写入脚本或仓库。
+脚本默认执行后端测试、生产前端构建、数据库备份、依赖安装、Alembic 迁移、后端/worker 重启和服务健康检查。`--target backend` 会同时更新后端与通知 worker；`--target frontend` 只发布静态前端。SSH 密码通过交互输入；也可在当前终端临时设置 `SERVER_PASSWORD`，不要写入脚本或仓库。
 
 常用服务命令：
 
@@ -38,7 +39,17 @@ python scripts/deploy.py --target frontend
 systemctl status yicun-backend
 journalctl -u yicun-backend -n 100 --no-pager
 systemctl restart yicun-backend
+systemctl status yicun-worker
+journalctl -u yicun-worker -n 100 --no-pager
+systemctl restart yicun-worker
 ```
+
+## 聊天与通知环境配置
+
+- `LLM_PROVIDER`：留空或设为 `rule` 时使用无密钥的本地规则演示适配器，只覆盖有限的常见中文说法；生产聊天应配置 `LLM_API_KEY`、`LLM_BASE_URL`、`LLM_MODEL`，使用支持工具调用的 OpenAI-compatible 服务。
+- 模型密钥只能放在 `/etc/yicun/backend.env` 等服务器秘密配置中，不要写入前端 `VITE_*` 或提交到仓库。
+- Web Push 是可选的额外交付渠道；需要 `VAPID_PRIVATE_KEY`、`VAPID_SUBJECT` 和可选的 `pywebpush` 依赖。未配置时仍会写入站内通知，不承诺浏览器关闭时推送。
+- worker 可手动执行一次：`cd /opt/yicun/backend && /opt/yicun/venv/bin/python -m app.workers.notifier --once`。
 
 ## 数据库结构迭代
 
