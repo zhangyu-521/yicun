@@ -56,7 +56,7 @@ Copy-Item .env.example .env
 | `POST /api/v1/auth/register` / `login` | 保留账号注册/登录，返回会话 Token 与用户 |
 | `GET /api/v1/health` / `GET /api/v1/database/health` | 服务与数据库健康 |
 | `GET /api/v1/chat/messages?limit=30&before=<messageId>` | 当前用户单一时间线，返回 `messages/hasMore/nextCursor`；历史规范块动态刷新当前状态 |
-| `POST /api/v1/chat/messages` | 请求 `{content, clientMessageId}`；幂等，同步返回 `userMessage + assistantMessage`（文字与规范 blocks） |
+| `POST /api/v1/chat/messages` | 请求 `{content, clientMessageId}`；幂等。默认同步返回 `userMessage + assistantMessage`；`Accept: text/event-stream` 时返回 SSE |
 | `GET /api/v1/record-kinds` | 种类目录与展示/统计配置 |
 | `GET /api/v1/records` / `GET /records/{id}` | 当前用户记录列表或可编辑完整记录 + 种类配置 |
 | `PATCH /api/v1/records/{id}` | **扁平** body `{expectedVersion, title?, occurredOn?, localTime?, category?, primaryValue?, primaryUnit?, data?, metrics?}`；版本冲突 409 |
@@ -71,6 +71,15 @@ Copy-Item .env.example .env
 
 - `void_record`：`data.card` 是规范 `record_card.props`，`data.record` 是可编辑 full，`data.block` 是包装块；更新已渲染卡片用 `card`。
 - `cancel_notification` / `confirm_pending_action` / `cancel_pending_action`：返回 `data.notification`（含 `payload.blocks`）、`data.cards` 或最新待确认状态，具体以服务实现和测试为准。
+
+### SSE 与真实处理过程
+
+请求头 `Accept: text/event-stream` 时，`POST /api/v1/chat/messages` 返回 `text/event-stream`（`Cache-Control: no-cache, no-transform`、`X-Accel-Buffering: no`），其它请求保持同步 JSON。
+
+- `event: progress` → `{"progress":{"key":"…","label":"…","status":"active"|"done"|"failed"}}`；由真实模型阶段和工具执行驱动，label 只含安全短动作名，不含模型思维链、工具原始参数/结果或用户原文。
+- `event: done` → 与同步响应相同的 `{"data":{"userMessage":…,"assistantMessage":…}}`；助手消息带 `trace`（最多约 8 步，旧数据为空数组）。
+- `event: error` → 开始流式后发生的应用错误用统一 `{"error":{"code","message","fields"}}` 返回；认证/Pydantic 请求校验仍在流式开始前返回普通错误包。
+- 同 `clientMessageId` 重放 SSE 或同步请求不会重复调模型/写事实；新消息的 `trace` 持久化到 `ChatMessage.trace`，历史可恢复。
 
 ## AI 工具
 
@@ -88,6 +97,6 @@ Copy-Item .env.example .env
 .\.venv\Scripts\python.exe -m alembic current
 ```
 
-单元/接口测试使用 SQLite 内存或隔离数据库，不需要真实模型或 MySQL；本地 MySQL 已按迁移链升级到 `20261222_0003`。旧业务表不随新迁移自动删除，历史迁移保留用于已部署环境升级。
+单元/接口测试使用 SQLite 内存或隔离数据库，不需要真实模型或 MySQL；本地 MySQL 已按迁移链升级到 `20261223_0004`。旧业务表不随新迁移自动删除，历史迁移保留用于已部署环境升级。
 
-目录结构：`app/ai`（provider 适配）、`app/models`（核心与辅助表）、`app/schemas`（严格入参/块 props）、`app/services`（记录/统计/块/动作/聊天/工具/通知）、`app/api/routes`、`app/workers/notifier.py`、`migrations/versions/20261222_0003_chat_records.py`、`tests/`。
+目录结构：`app/ai`（provider 适配）、`app/models`（核心与辅助表）、`app/schemas`（严格入参/块 props）、`app/services`（记录/统计/块/动作/聊天/工具/通知）、`app/api/routes`、`app/workers/notifier.py`、`migrations/versions/`（`20261222_0003_chat_records.py` 建表、`20261223_0004_chat_message_trace.py` 加 trace 列）、`tests/`。
