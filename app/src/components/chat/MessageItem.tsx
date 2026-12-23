@@ -4,6 +4,8 @@ import type { BlockContext } from '@/lib/blocks'
 import { formatDateTime, formatMessageStamp } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { BlockRenderer } from '@/components/blocks/BlockRenderer'
+import { ProcessingTrace } from '@/components/chat/ProcessingTrace'
+import { ReplyNote, ReplyText } from '@/components/chat/ReplyText'
 
 interface MessageItemProps {
   entry: TimelineEntry
@@ -74,6 +76,7 @@ export function MessageItem({ entry, ctx, highlighted, onRetry }: MessageItemPro
 
   const hasText = entry.text.trim().length > 0
   const hasBlocks = entry.blocks.length > 0
+  const trace = entry.trace ?? []
   return (
     <div
       data-timeline-id={entry.id}
@@ -86,9 +89,10 @@ export function MessageItem({ entry, ctx, highlighted, onRetry }: MessageItemPro
         <span className="font-display text-[15px] font-semibold leading-none text-[var(--paper-50)]">寸</span>
       </span>
       <div className="min-w-0 flex-1 sm:max-w-[690px]">
-        {hasText && (
-          <div className="whitespace-pre-wrap break-words text-[15.5px] leading-[1.88] tracking-[0.005em] text-[var(--ink-900)] [overflow-wrap:anywhere]">
-            {entry.text}
+        {hasText && !hasBlocks && <ReplyNote text={entry.text} />}
+        {hasText && hasBlocks && (
+          <div className="reply-lead msg-rise">
+            <ReplyText text={entry.text} />
           </div>
         )}
         {hasBlocks && (
@@ -103,6 +107,7 @@ export function MessageItem({ entry, ctx, highlighted, onRetry }: MessageItemPro
             这一条回复没有可显示的内容，可以再问我一次。
           </p>
         )}
+        {trace.length > 0 && <ProcessingTrace steps={trace} />}
       </div>
     </div>
   )

@@ -10,7 +10,7 @@ import copy
 import json
 import logging
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -45,6 +45,7 @@ MAX_CLIENT_MESSAGE_ID_LENGTH = 64
 MAX_TOOL_ROUNDS = 6
 HISTORY_LIMIT = 16
 MAX_BLOCKS_PER_REPLY = 8
+MAX_TRACE_STEPS = 8
 DEFAULT_HISTORY_PAGE = 30
 MAX_HISTORY_PAGE = 100
 
@@ -84,6 +85,31 @@ SYSTEM_PROMPT = (
 _STAT_BLOCKS_TYPES = {"stat_card", "chart", "calendar", "suggestion_chips"}
 _REFERENCE_TYPES = {"record_card", "reminder_card", "confirm"}
 
+ProgressCallback = Callable[[dict[str, Any]], None]
+ProgressStep = dict[str, str]
+
+_TRACE_LABELS: dict[str, str] = {
+    "query_records": "查找记录",
+    "create_record": "保存记录",
+    "update_record": "更新记录",
+    "void_record": "撤销记录",
+    "propose_void_records": "准备撤销确认",
+    "schedule_notification": "设置提醒",
+    "update_notification": "修改提醒",
+    "cancel_notification": "取消提醒",
+    "list_notifications": "查看提醒",
+    "list_record_kinds": "查看记录方式",
+}
+_STAT_KIND_LABELS: dict[str, str] = {
+    "exercise": "运动",
+    "expense": "支出",
+    "sleep": "睡眠",
+}
+_FALLBACK_TOOL_LABEL = "执行操作"
+_FALLBACK_STAT_KIND = "记录"
+_TRACE_STATUSES = {"active", "done", "failed"}
+_TRACE_HEAD_KEYS = {"message", "understand"}
+
 
 def _normalize_now(now: datetime | None) -> datetime:
     if now is None:
@@ -96,6 +122,97 @@ def _normalize_now(now: datetime | None) -> datetime:
 def get_provider() -> Any:
     """Create the configured model provider (factory falls back to rules)."""
     return create_provider(get_settings())
+
+
+def _normalize_trace(raw: Any) -> list[ProgressStep]:
+    """Return only canonical, safe trace steps from a persisted JSON value."""
+    if not isinstance(raw, list):
+        return []
+    result: list[ProgressStep] = []
+    for item in raw:
+        if not isinstance(item, Mapping):
+            continue
+        key, label, status = item.get("key"), item.get("label"), item.get("status")
+        if not all(isinstance(value, str) and value for value in (key, label, status)):
+            continue
+        if status not in _TRACE_STATUSES:
+            continue
+        result.append({"key": key, "label": label, "status": status})
+        if len(result) >= MAX_TRACE_STEPS:
+            break
+    return result
+
+
+def _emit_progress(
+    on_progress: ProgressCallback | None, step: Mapping[str, str]
+) -> None:
+    if on_progress is None:
+        return
+    try:
+        on_progress(dict(step))
+    except Exception:
+        # A broken transport callback must never abort real work or persistence.
+        logger.warning("chat progress callback failure")
+
+
+def _tool_label(tool_name: str, arguments: Any) -> str:
+    """Map a model-proposed tool call to a short, safe Chinese action label."""
+    if tool_name == "query_stats":
+        kind = arguments.get("kind") if isinstance(arguments, Mapping) else None
+        subject = _STAT_KIND_LABELS.get(
+            kind if isinstance(kind, str) else "", _FALLBACK_STAT_KIND
+        )
+        return f"查询{subject}统计"
+    return _TRACE_LABELS.get(tool_name, _FALLBACK_TOOL_LABEL)
+
+
+class _TraceRecorder:
+    """Collect real stage transitions for live progress and final persistence.
+
+    Only short action names and states are recorded; model thoughts, prompts,
+    raw tool arguments/results and user text never enter this object.
+    """
+
+    def __init__(self, on_progress: ProgressCallback | None = None) -> None:
+        self._on_progress = on_progress
+        self._steps: list[ProgressStep] = []
+        self._active: str | None = None
+
+    def _set(self, key: str, label: str, status: str) -> None:
+        step: ProgressStep = {"key": key, "label": label, "status": status}
+        self._steps = [item for item in self._steps if item["key"] != key]
+        self._steps.append(step)
+        _emit_progress(self._on_progress, step)
+
+    def begin(self, key: str, label: str) -> None:
+        self._active = key
+        self._set(key, label, "active")
+
+    def finish(self, key: str | None = None, status: str = "done") -> None:
+        target = key if key is not None else self._active
+        if target is None:
+            return
+        existing = next((item for item in self._steps if item["key"] == target), None)
+        if existing is None:
+            return
+        if self._active == target:
+            self._active = None
+        self._set(target, existing["label"], status)
+
+    def fail_active(self) -> None:
+        self.finish(None, "failed")
+
+    def final(self) -> list[ProgressStep]:
+        """Return the bounded final trace, keeping the opening and closing steps."""
+        steps = [dict(item) for item in self._steps]
+        if len(steps) <= MAX_TRACE_STEPS:
+            return steps
+        head = [item for item in steps if item["key"] in _TRACE_HEAD_KEYS]
+        rest = [item for item in steps if item["key"] not in _TRACE_HEAD_KEYS]
+        tail = [rest[-1]] if rest and rest[-1]["key"] == "respond" else []
+        middle = rest[:-1] if tail else rest
+        budget = max(0, MAX_TRACE_STEPS - len(head) - len(tail))
+        return head + middle[:budget] + tail
 
 
 # ---------------------------------------------------------------------------
@@ -233,6 +350,7 @@ def _serialize_assistant(
         "status": message.status,
         "replyToMessageId": message.reply_to_message_id,
         "blocks": blocks,
+        "trace": _normalize_trace(message.trace),
         "createdAt": format_utc(message.created_at or now),
     }
 
@@ -498,6 +616,7 @@ def _generate_reply(
     user_message: ChatMessage,
     assistant_message: ChatMessage,
     stamp: datetime,
+    recorder: _TraceRecorder,
 ) -> tuple[str, str, list[dict[str, Any]]]:
     """Run the bounded multi-turn tool loop and return (text, status, blocks)."""
     tz_name = get_user_timezone(db, user_id)
@@ -525,6 +644,7 @@ def _generate_reply(
     empty_turn = False
     final_text: str | None = None
 
+    recorder.begin("understand", "理解你的话")
     for round_index in range(MAX_TOOL_ROUNDS):
         try:
             turn = provider.generate(
@@ -541,13 +661,16 @@ def _generate_reply(
             # persist or return them. Log only the exception class name.
             logger.warning("chat provider failure")
             provider_failed = True
+            recorder.fail_active()
             break
         if not raw_calls:
             text = turn_text.strip()
             if text:
+                recorder.finish()
                 final_text = text[:MAX_MESSAGE_LENGTH]
             else:
                 empty_turn = True
+                recorder.fail_active()
             break
 
         try:
@@ -555,7 +678,9 @@ def _generate_reply(
         except Exception:
             logger.warning("chat provider returned malformed tool calls")
             provider_failed = True
+            recorder.fail_active()
             break
+        recorder.finish()
         messages.append(
             ModelMessage(
                 role="assistant",
@@ -566,6 +691,8 @@ def _generate_reply(
         for call_index, (raw_call, call) in enumerate(zip(raw_calls, normalized_calls)):
             original_arguments = _arguments_for_execution(raw_call)
             idempotency_key = f"{assistant_message.id}:{round_index}:{call_index}"
+            trace_key = f"tool:{round_index}:{call_index}"
+            recorder.begin(trace_key, _tool_label(call.name, original_arguments))
             try:
                 payload = execute_tool(
                     db,
@@ -629,6 +756,9 @@ def _generate_reply(
                         (call.name, str(payload.get("resourceId") or ""))
                     )
                 _collect_blocks(collected, seen, payload)
+            recorder.finish(trace_key, "done" if payload.get("ok") is True else "failed")
+        if round_index < MAX_TOOL_ROUNDS - 1:
+            recorder.begin("respond", "整理回复")
 
     has_factual_success = bool(successful_writes) or has_stats or bool(collected)
     if final_text is not None:
@@ -663,6 +793,7 @@ def _finalize_assistant(
     content: str,
     status: str,
     blocks: list[dict[str, Any]],
+    trace: list[dict[str, str]] | None,
     stamp: datetime,
 ) -> None:
     """Persist blocks + final assistant state atomically (caller owns rollback)."""
@@ -677,6 +808,7 @@ def _finalize_assistant(
         )
     assistant.content = content
     assistant.status = status
+    assistant.trace = list(trace) if trace else None
     assistant.updated_at = stamp
     db.add(assistant)
     db.flush()
@@ -718,7 +850,11 @@ def _process_pending_reply(
     user_message: ChatMessage,
     assistant_message: ChatMessage,
     stamp: datetime,
+    on_progress: ProgressCallback | None = None,
 ) -> dict[str, Any]:
+    recorder = _TraceRecorder(on_progress)
+    recorder.begin("message", "读取消息")
+    recorder.finish("message")
     resolved_provider = provider
     provider_failed = False
     if resolved_provider is None:
@@ -728,6 +864,8 @@ def _process_pending_reply(
             logger.warning("chat provider configuration failure")
             provider_failed = True
     if provider_failed:
+        recorder.begin("understand", "理解你的话")
+        recorder.finish("understand", "failed")
         text, status, blocks = FAILED_TEXT, "failed", []
     else:
         try:
@@ -738,9 +876,11 @@ def _process_pending_reply(
                 user_message=user_message,
                 assistant_message=assistant_message,
                 stamp=stamp,
+                recorder=recorder,
             )
         except Exception:
             logger.warning("chat generation failed unexpectedly")
+            recorder.fail_active()
             text, status, blocks = FAILED_TEXT, "failed", []
     try:
         _finalize_assistant(
@@ -749,6 +889,7 @@ def _process_pending_reply(
             content=text,
             status=status,
             blocks=blocks,
+            trace=recorder.final(),
             stamp=stamp,
         )
     except APIError:
@@ -771,6 +912,7 @@ def send_chat_message(
     client_message_id: str,
     provider: Any = None,
     now: datetime | None = None,
+    on_progress: ProgressCallback | None = None,
 ) -> dict[str, Any]:
     """Persist the user message, run the assistant and return the exchange.
 
@@ -815,6 +957,7 @@ def send_chat_message(
             user_message=existing_user,
             assistant_message=existing_reply,
             stamp=stamp,
+            on_progress=on_progress,
         )
 
     user_message = ChatMessage(
@@ -864,6 +1007,7 @@ def send_chat_message(
             user_message=existing_user,
             assistant_message=existing_reply,
             stamp=stamp,
+            on_progress=on_progress,
         )
     except Exception:
         db.rollback()
@@ -875,6 +1019,7 @@ def send_chat_message(
         user_message=user_message,
         assistant_message=assistant_message,
         stamp=stamp,
+        on_progress=on_progress,
     )
 
 

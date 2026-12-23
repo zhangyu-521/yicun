@@ -92,6 +92,11 @@ class ChatMessage(Base):
         nullable=True,
         comment="客户端发送幂等 ID；(user_id, client_message_id) 唯一",
     )
+    trace: Mapped[list[dict[str, Any]] | None] = mapped_column(
+        JSON,
+        nullable=True,
+        comment="助手回复的简短服务端处理步骤；旧数据为 NULL，仅助手消息写入",
+    )
     created_at: Mapped[datetime] = mapped_column(
         UTC_DATETIME,
         nullable=False,

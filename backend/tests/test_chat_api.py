@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta
 
 from sqlalchemy import func, select
 
 from app.ai.models import ModelTurn, ProviderConnectionError
+from app.core.errors import APIError
 from app.ai.rule_provider import RuleBasedProvider
 from app.models.chat import AssistantBlock, ChatMessage
 from app.models.records import Record
@@ -36,6 +38,18 @@ class BrokenProvider:
 
     def generate(self, messages, tools=None, context=None):
         raise ProviderConnectionError(self.message)
+
+
+def _parse_sse(text: str) -> list[tuple[str, dict]]:
+    events: list[tuple[str, dict]] = []
+    for block in text.strip().split("\n\n"):
+        lines = [line for line in block.splitlines() if line]
+        if not lines:
+            continue
+        event_name = next(line[7:] for line in lines if line.startswith("event: "))
+        data = json.loads(next(line[6:] for line in lines if line.startswith("data: ")))
+        events.append((event_name, data))
+    return events
 
 
 def _seed_exchange(db, user_id, stamp, question, answer):
@@ -83,7 +97,9 @@ def test_chat_post_and_history_roundtrip_with_rule_provider(client, database, mo
     assert set(user) == {"id", "role", "content", "clientMessageId", "createdAt"}
     assert user["role"] == "user" and user["content"] == "今天跑步 30 分钟"
     assert user["clientMessageId"] == "api-cid-1"
-    assert set(assistant) == {"id", "role", "text", "status", "replyToMessageId", "blocks", "createdAt"}
+    assert set(assistant) == {"id", "role", "text", "status", "replyToMessageId", "blocks", "createdAt", "trace"}
+    assert assistant["trace"][0] == {"key": "message", "label": "读取消息", "status": "done"}
+    assert assistant["trace"][-1] == {"key": "respond", "label": "整理回复", "status": "done"}
     assert assistant["role"] == "assistant" and assistant["status"] == "completed"
     assert assistant["replyToMessageId"] == user["id"]
     assert "已记录" in assistant["text"]
@@ -236,3 +252,105 @@ def test_chat_history_dynamic_refresh_over_http(client, database):
     assert assistant["blocks"][0]["props"]["status"] == "voided"
     assert assistant["blocks"][0]["props"]["actions"] == []
     assert assistant["blocks"][0]["props"]["version"] == 2
+
+
+def test_sse_progress_is_real_bounded_and_matches_sync_result(client, database, monkeypatch):
+    _engine, factory = database
+    db = factory()
+    seed_kinds(db)
+    provider = CountingProvider()
+    monkeypatch.setattr(chat_service, "get_provider", lambda: provider)
+    headers = {**auth_headers("user-1"), "Accept": "text/event-stream"}
+    response = client.post(
+        "/api/v1/chat/messages",
+        headers=headers,
+        json={"content": "今天跑步 30 分钟，5 公里", "clientMessageId": "sse-cid-1"},
+    )
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert response.headers["cache-control"] == "no-cache, no-transform"
+    assert response.headers["x-accel-buffering"] == "no"
+    events = _parse_sse(response.text)
+    assert [name for name, _ in events].count("progress") >= 4
+    assert events[-1][0] == "done"
+    progress = [data["progress"] for name, data in events if name == "progress"]
+    assert progress[0]["key"] == "message"
+    assert any(step["label"] == "保存记录" and step["status"] == "active" for step in progress)
+    assert any(step["label"] == "保存记录" and step["status"] == "done" for step in progress)
+    assert any(step["label"] == "整理回复" and step["status"] == "done" for step in progress)
+    assert all(set(step) == {"key", "label", "status"} for step in progress)
+    assert "sk-" not in response.text and "今天跑步" not in " ".join(
+        step["label"] for step in progress
+    )
+    done = events[-1][1]["data"]
+    assistant = done["assistantMessage"]
+    assert assistant["status"] == "completed"
+    assert assistant["blocks"][0]["type"] == "record_card"
+    assert assistant["trace"] == [
+        {"key": "message", "label": "读取消息", "status": "done"},
+        {"key": "understand", "label": "理解你的话", "status": "done"},
+        {"key": "tool:0:0", "label": "保存记录", "status": "done"},
+        {"key": "respond", "label": "整理回复", "status": "done"},
+    ]
+    calls_after_first = provider.calls
+    again = client.post(
+        "/api/v1/chat/messages",
+        headers=headers,
+        json={"content": "今天跑步 30 分钟，5 公里", "clientMessageId": "sse-cid-1"},
+    )
+    assert provider.calls == calls_after_first
+    assert _parse_sse(again.text)[-1][1]["data"] == done
+    assert db.scalar(select(func.count()).select_from(Record)) == 1
+    sync = client.post(
+        "/api/v1/chat/messages",
+        headers=auth_headers("user-1"),
+        json={"content": "你好", "clientMessageId": "sync-after-sse"},
+    )
+    assert sync.headers["content-type"].startswith("application/json")
+    history = client.get("/api/v1/chat/messages", headers=auth_headers("user-1"))
+    saved = next(
+        item for item in history.json()["data"]["messages"]
+        if item.get("id") == assistant["id"]
+    )
+    assert saved["trace"] == assistant["trace"]
+
+
+def test_sse_provider_failure_is_honest_done_and_error_event_is_normalized(
+    client, database, monkeypatch
+):
+    _engine, factory = database
+    db = factory()
+    seed_kinds(db)
+    headers = {**auth_headers("user-1"), "Accept": "text/event-stream"}
+    monkeypatch.setattr(chat_service, "get_provider", lambda: BrokenProvider())
+    broken = client.post(
+        "/api/v1/chat/messages",
+        headers=headers,
+        json={"content": "今天跑步 30 分钟", "clientMessageId": "sse-fail-1"},
+    )
+    broken_events = _parse_sse(broken.text)
+    failed = broken_events[-1][1]["data"]["assistantMessage"]
+    assert failed["status"] == "failed" and failed["blocks"] == []
+    assert "sk-" not in broken.text
+    assert failed["trace"] == [
+        {"key": "message", "label": "读取消息", "status": "done"},
+        {"key": "understand", "label": "理解你的话", "status": "failed"},
+    ]
+
+    def broken_send(*args, **kwargs):
+        raise APIError(409, "CHAT_CONFLICT", "这条消息正在处理中，请稍后重试")
+
+    monkeypatch.setattr(chat_service, "send_chat_message", broken_send)
+    error_response = client.post(
+        "/api/v1/chat/messages",
+        headers=headers,
+        json={"content": "今天跑步", "clientMessageId": "sse-error-1"},
+    )
+    assert error_response.status_code == 200
+    assert _parse_sse(error_response.text) == [
+        ("error", {"error": {
+            "code": "CHAT_CONFLICT",
+            "message": "这条消息正在处理中，请稍后重试",
+            "fields": {},
+        }})
+    ]

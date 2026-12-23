@@ -114,6 +114,14 @@ export interface RawAssistantBlock {
   props: unknown
 }
 
+export type ProgressStatus = 'active' | 'done' | 'failed'
+
+export interface ProgressStep {
+  key: string
+  label: string
+  status: ProgressStatus
+}
+
 export interface AssistantMessage {
   id: string
   role: 'assistant'
@@ -122,6 +130,7 @@ export interface AssistantMessage {
   blocks: RawAssistantBlock[]
   replyToMessageId: string | null
   createdAt: string
+  trace?: ProgressStep[]
 }
 
 export interface UserMessage {

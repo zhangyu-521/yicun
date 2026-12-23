@@ -29,11 +29,13 @@ import { ThinkingIndicator } from '@/components/chat/ThinkingIndicator'
 import { NotificationSheet } from '@/components/chat/NotificationSheet'
 import { RecordEditDialog } from '@/components/chat/RecordEditDialog'
 import { ReminderEditDialog } from '@/components/chat/ReminderEditDialog'
+import { UndoConfirmDialog } from '@/components/chat/UndoConfirmDialog'
 import type {
   AuthSession,
   NotificationView,
 } from '@/types'
 import type { BlockContext, ReminderBlockModel } from '@/lib/blocks'
+import { isRecord } from '@/lib/normalize'
 import { clampText } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -42,6 +44,10 @@ const EXAMPLES = [
   { text: '午饭花了 35 元', icon: ReceiptText },
   { text: '明晚 9 点提醒我记账', icon: BellRing },
 ] as const
+
+type UndoRequest =
+  | { kind: 'record'; recordId: string; expectedVersion: number; title: string }
+  | { kind: 'reminder'; notificationId: string; previous?: ReminderBlockModel; title: string; displayTime?: string }
 
 /**
  * 外层只负责登录弹窗与“登录前输入/点击的待发送内容”。
@@ -96,6 +102,9 @@ function ChatWorkspace({ session, pendingIntent, onConsumePending, onRequestAuth
   const [draft, setDraft] = useState('')
   const [sheetOpen, setSheetOpen] = useState(false)
   const [reminderEditing, setReminderEditing] = useState<ReminderBlockModel | null>(null)
+  const [undoRequest, setUndoRequest] = useState<UndoRequest | null>(null)
+  const [undoBusy, setUndoBusy] = useState(false)
+  const [undoError, setUndoError] = useState<string | null>(null)
   const [atBottom, setAtBottom] = useState(true)
   const [unseenCount, setUnseenCount] = useState(0)
 
@@ -106,11 +115,68 @@ function ChatWorkspace({ session, pendingIntent, onConsumePending, onRequestAuth
   const forceScrollRef = useRef(false)
   const autoSentRef = useRef(false)
   const preserveRef = useRef<{ prevHeight: number; prevTop: number } | null>(null)
+  const undoResolveRef = useRef<((result: { ok: boolean; message?: string }) => void) | null>(null)
 
   const timeline = chat.timeline
   const timelineLength = timeline.length
   const lastEntry = timeline[timelineLength - 1] ?? null
   const lastId = lastEntry?.id ?? null
+
+  function cardText(id: string, type: 'record_card' | 'reminder_card'): { title: string; displayTime?: string } {
+    for (const entry of timeline) {
+      if (!('role' in entry) || entry.role !== 'assistant') continue
+      for (const block of entry.blocks) {
+        if (block.type !== type || !isRecord(block.props)) continue
+        if (type === 'record_card' && block.props.recordId === id) {
+          return { title: typeof block.props.title === 'string' ? block.props.title : '' }
+        }
+        if (type === 'reminder_card' && block.props.notificationId === id) {
+          return {
+            title: typeof block.props.title === 'string' ? block.props.title : '',
+            displayTime: typeof block.props.displayTime === 'string' ? block.props.displayTime : undefined,
+          }
+        }
+      }
+    }
+    return { title: '' }
+  }
+
+  function requestUndo(request: UndoRequest): Promise<{ ok: boolean; message?: string }> {
+    undoResolveRef.current?.({ ok: false })
+    return new Promise((resolve) => {
+      undoResolveRef.current = resolve
+      setUndoError(null)
+      setUndoBusy(false)
+      setUndoRequest(request)
+    })
+  }
+
+  function closeUndoRequest() {
+    if (undoBusy) return
+    undoResolveRef.current?.({ ok: false })
+    undoResolveRef.current = null
+    setUndoRequest(null)
+    setUndoError(null)
+  }
+
+  async function confirmUndoRequest() {
+    if (!undoRequest || undoBusy) return
+    setUndoBusy(true)
+    setUndoError(null)
+    const result = undoRequest.kind === 'record'
+      ? await chat.voidRecord(undoRequest.recordId, undoRequest.expectedVersion)
+      : await chat.cancelReminder(undoRequest.notificationId, undoRequest.previous)
+    if (result.ok) {
+      undoResolveRef.current?.({ ok: true, message: result.message })
+      undoResolveRef.current = null
+      setUndoRequest(null)
+      setUndoError(null)
+      setUndoBusy(false)
+      return
+    }
+    setUndoError(result.message || (undoRequest.kind === 'record' ? '撤销没有成功，请稍后重试。' : '取消提醒没有成功，请稍后重试。'))
+    setUndoBusy(false)
+  }
 
   function smoothBehavior(): ScrollBehavior {
     try {
@@ -292,9 +358,23 @@ function ChatWorkspace({ session, pendingIntent, onConsumePending, onRequestAuth
   const ctx: BlockContext = {
     token,
     disabled: chat.sending || chat.acting || !chat.online || chat.loading,
-    onVoidRecord: async (recordId, expectedVersion) => chat.voidRecord(recordId, expectedVersion),
+    onVoidRecord: (recordId, expectedVersion) => requestUndo({
+      kind: 'record',
+      recordId,
+      expectedVersion,
+      title: cardText(recordId, 'record_card').title,
+    }),
     onEditRecord: (recordId) => { void chat.openEditor(recordId) },
-    onCancelReminder: async (notificationId, previous) => chat.cancelReminder(notificationId, previous),
+    onCancelReminder: (notificationId, previous) => {
+      const meta = cardText(notificationId, 'reminder_card')
+      return requestUndo({
+        kind: 'reminder',
+        notificationId,
+        previous,
+        title: meta.title || previous?.title || '',
+        displayTime: meta.displayTime || previous?.displayTime,
+      })
+    },
     onEditReminder: (props) => setReminderEditing(props),
     onConfirmAction: async (confirmId, action, previous) => chat.confirmAction(confirmId, action, previous),
     onSuggestion: handleSuggestion,
@@ -479,7 +559,7 @@ function ChatWorkspace({ session, pendingIntent, onConsumePending, onRequestAuth
                       onRetry={handleRetry}
                     />
                   ))}
-                  {chat.sending && <ThinkingIndicator />}
+                  {chat.sending && <ThinkingIndicator steps={chat.progress} />}
                 </div>
               )}
             </>
@@ -552,6 +632,17 @@ function ChatWorkspace({ session, pendingIntent, onConsumePending, onRequestAuth
           if (result.ok) setReminderEditing(null)
           return result
         }}
+      />
+
+      <UndoConfirmDialog
+        open={undoRequest !== null}
+        kind={undoRequest?.kind ?? 'record'}
+        title={undoRequest?.title ?? ''}
+        displayTime={undoRequest?.kind === 'reminder' ? undoRequest.displayTime : undefined}
+        busy={undoBusy}
+        error={undoError}
+        onClose={closeUndoRequest}
+        onConfirm={() => { void confirmUndoRequest() }}
       />
     </div>
   )

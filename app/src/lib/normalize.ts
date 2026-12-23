@@ -4,6 +4,8 @@ import type {
   ChatPageData,
   NotificationFeed,
   NotificationView,
+  ProgressStatus,
+  ProgressStep,
   RawAssistantBlock,
   RecordAction,
   RecordCardProps,
@@ -94,7 +96,32 @@ export function normalizeAssistantMessage(raw: unknown, now = new Date().toISOSt
     blocks,
     replyToMessageId: optionalText(raw.replyToMessageId),
     createdAt: text(raw.createdAt) || now,
+    trace: normalizeProgressTrace(raw.trace),
   }
+}
+
+export function normalizeProgressStep(raw: unknown): ProgressStep | null {
+  if (!isRecord(raw)) return null
+  const key = text(raw.key).trim()
+  const label = text(raw.label).trim()
+  const status = text(raw.status)
+  if (!key || !label || label.length > 80) return null
+  if (status !== 'active' && status !== 'done' && status !== 'failed') return null
+  return { key, label, status: status as ProgressStatus }
+}
+
+export function normalizeProgressTrace(raw: unknown): ProgressStep[] {
+  if (!Array.isArray(raw)) return []
+  const steps: ProgressStep[] = []
+  for (const item of raw) {
+    const step = normalizeProgressStep(item)
+    if (!step) continue
+    const existing = steps.findIndex((old) => old.key === step.key)
+    if (existing >= 0) steps[existing] = step
+    else steps.push(step)
+    if (steps.length >= 8) break
+  }
+  return steps
 }
 
 export function normalizeChatMessage(raw: unknown): ChatMessage | null {

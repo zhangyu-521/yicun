@@ -4,6 +4,7 @@ import type {
   ChatPageData,
   NotificationFeed,
   NotificationView,
+  ProgressStep,
   RawAssistantBlock,
   RecordCardProps,
   RecordDetail,
@@ -17,6 +18,7 @@ import {
   normalizeChatPage,
   normalizeNotification,
   normalizeNotificationFeed,
+  normalizeProgressStep,
   normalizeRecordDetail,
   normalizeRecordFull,
   normalizeUserMessage,
@@ -185,6 +187,123 @@ export async function sendMessageRequest(
   const assistantMessage = normalizeAssistantMessage(data.assistantMessage)
   if (!assistantMessage) throw malformed('回复内容暂时无法读取，请重试。')
   return { userMessage: normalizeUserMessage(data.userMessage), assistantMessage }
+}
+
+function parseJsonObject(raw: string): Record<string, unknown> | null {
+  if (!raw) return null
+  try {
+    const value: unknown = JSON.parse(raw)
+    return isRecord(value) ? value : null
+  } catch {
+    return null
+  }
+}
+
+function parseSseBlock(block: string): { event: string; data: unknown } | null {
+  let event = 'message'
+  const dataLines: string[] = []
+  for (const line of block.split(/\r?\n/)) {
+    if (line.startsWith('event:')) event = line.slice(6).trim()
+    else if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart())
+  }
+  if (dataLines.length === 0) return null
+  return { event, data: parseJsonObject(dataLines.join('\n')) }
+}
+
+export async function sendMessageStreamRequest(
+  token: string,
+  payload: { content: string; clientMessageId: string },
+  options: { onProgress?: (step: ProgressStep) => void } = {},
+): Promise<SendMessageResult> {
+  const controller = new AbortController()
+  const timer = window.setTimeout(() => controller.abort(), SEND_TIMEOUT_MS)
+  let response: Response
+  try {
+    response = await fetch(`${API_BASE_URL}/api/v1/chat/messages`, {
+      method: 'POST',
+      headers: {
+        Accept: 'text/event-stream',
+        'Content-Type': 'application/json; charset=utf-8',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    })
+  } catch (error) {
+    window.clearTimeout(timer)
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw new ApiError(0, { error: { code: 'TIMEOUT', message: '等待回复的时间有点久，请稍后重试。' } })
+    }
+    throw new ApiError(0, { error: { code: 'NETWORK_ERROR', message: '无法连接服务器，请检查网络后重试。' } })
+  }
+  try {
+    if (!response.ok) {
+      const body = parseJsonObject(await response.text()) as ApiErrorBody | null
+      if (response.status === 401) notifyUnauthorized()
+      throw new ApiError(response.status, body ?? undefined, `请求失败（${response.status}）`)
+    }
+    const contentType = response.headers.get('content-type') ?? ''
+    if (!contentType.includes('text/event-stream')) {
+      const data = parseJsonObject(await response.text())
+      const inner = data && isRecord(data.data) ? data.data : null
+      const assistantMessage = inner ? normalizeAssistantMessage(inner.assistantMessage) : null
+      if (!inner || !assistantMessage) throw malformed('回复内容暂时无法读取，请重试。')
+      return { userMessage: normalizeUserMessage(inner.userMessage), assistantMessage }
+    }
+    if (!response.body) throw malformed('回复中断了，请重试。')
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    let final: SendMessageResult | null = null
+
+    function handleBlock(block: string): SendMessageResult | null {
+      const event = parseSseBlock(block)
+      if (!event) return null
+      if (event.event === 'progress' && isRecord(event.data)) {
+        const step = normalizeProgressStep(event.data.progress)
+        if (step) {
+          try { options.onProgress?.(step) } catch { /* UI observer must not abort transport. */ }
+        }
+      } else if (event.event === 'done' && isRecord(event.data) && isRecord(event.data.data)) {
+        const inner = event.data.data
+        const assistantMessage = normalizeAssistantMessage(inner.assistantMessage)
+        if (!assistantMessage) throw malformed('回复内容暂时无法读取，请重试。')
+        return { userMessage: normalizeUserMessage(inner.userMessage), assistantMessage }
+      } else if (event.event === 'error') {
+        const body = isRecord(event.data) ? event.data as ApiErrorBody : undefined
+        throw new ApiError(400, body, '消息处理没有完成，请稍后重试。')
+      }
+      return null
+    }
+
+    while (true) {
+      const { value, done } = await reader.read()
+      buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done })
+      let match = /\r?\n\r?\n/.exec(buffer)
+      while (match) {
+        const block = buffer.slice(0, match.index)
+        buffer = buffer.slice(match.index + match[0].length)
+        const result = handleBlock(block)
+        if (result) final = result
+        match = /\r?\n\r?\n/.exec(buffer)
+      }
+      if (done) break
+    }
+    if (buffer.trim()) {
+      const result = handleBlock(buffer)
+      if (result) final = result
+    }
+    if (!final) throw malformed('回复中断了，请重试。')
+    return final
+  } catch (error) {
+    if (error instanceof ApiError) throw error
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw new ApiError(0, { error: { code: 'TIMEOUT', message: '等待回复的时间有点久，请稍后重试。' } })
+    }
+    throw new ApiError(0, { error: { code: 'NETWORK_ERROR', message: '连接中断了，请重试。' } })
+  } finally {
+    window.clearTimeout(timer)
+  }
 }
 
 // ---------------------------------------------------------------------------

@@ -64,8 +64,8 @@ function ReminderCardView({ data, ctx }: { data: ReminderBlockModel; ctx: BlockC
     setFailure(null)
     const result = await ctx.onCancelReminder(data.notificationId, data)
     setPendingKey((current) => (current === stateKey ? null : current))
-    if (!result.ok) {
-      setFailure({ key: stateKey, message: result.message || '取消提醒没有成功，请稍后重试。' })
+    if (!result.ok && result.message) {
+      setFailure({ key: stateKey, message: result.message })
     }
   }
 

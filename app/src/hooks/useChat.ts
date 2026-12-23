@@ -10,7 +10,7 @@ import {
   payloadBlocks,
   postAssistantActionRequest,
   referencedMessageIds,
-  sendMessageRequest,
+  sendMessageStreamRequest,
 } from '@/lib/api'
 import {
   cardFromRecord,
@@ -35,6 +35,7 @@ import type {
   FieldErrors,
   NoticeMessage,
   NotificationView,
+  ProgressStep,
   RawAssistantBlock,
   RecordCardProps,
   RecordEditResult,
@@ -220,6 +221,7 @@ export function useChat(token: string | null) {
   const [loadingEarlier, setLoadingEarlier] = useState(false)
   const [earlierError, setEarlierError] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
+  const [progress, setProgress] = useState<ProgressStep[]>([])
   const [actingCount, setActingCount] = useState(0)
   const [online, setOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine !== false))
   const [editor, setEditor] = useState<ChatEditorState>(INITIAL_EDITOR)
@@ -317,8 +319,17 @@ export function useChat(token: string | null) {
     if (!token) return
     sendingRef.current = true
     setSending(true)
+    setProgress([])
     try {
-      const result = await sendMessageRequest(token, { content, clientMessageId })
+      const result = await sendMessageStreamRequest(token, { content, clientMessageId }, {
+        onProgress: (step) => {
+          setProgress((prev) => {
+            const next = prev.filter((item) => item.key !== step.key)
+            next.push(step)
+            return next.slice(-8)
+          })
+        },
+      })
       setMessages((prev) => {
         const next = [...prev]
         const index = next.findIndex((item) => item.role === 'user' && (item.clientMessageId === clientMessageId || item.id === `local-${clientMessageId}`))
@@ -341,6 +352,7 @@ export function useChat(token: string | null) {
     } finally {
       sendingRef.current = false
       setSending(false)
+      setProgress([])
     }
   }
 
@@ -821,6 +833,7 @@ export function useChat(token: string | null) {
     loadingEarlier,
     earlierError,
     sending,
+    progress,
     acting: actingCount > 0,
     online,
     editor,

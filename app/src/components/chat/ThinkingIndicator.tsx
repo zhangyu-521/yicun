@@ -1,40 +1,47 @@
-import { useEffect, useState } from 'react'
+import { Check, CircleAlert, LoaderCircle } from 'lucide-react'
+import type { ProgressStep } from '@/types'
 
-const STAGES: Array<{ after: number; label: string }> = [
-  { after: 0, label: '正在理解…' },
-  { after: 2800, label: '正在查找、整理…' },
-  { after: 8000, label: '正在认真核对…' },
-]
+function stepText(step: ProgressStep): string {
+  if (step.status === 'failed') return `${step.label}未完成`
+  if (step.status === 'active') return `正在${step.label}…`
+  return `已${step.label}`
+}
 
-/** 同步等待回复期间的适度进度提示（不是模型思维链）。 */
-export function ThinkingIndicator() {
-  const [stage, setStage] = useState(0)
-
-  useEffect(() => {
-    const timers = STAGES.slice(1).map((item, index) => window.setTimeout(() => setStage(index + 1), item.after))
-    return () => timers.forEach((timer) => window.clearTimeout(timer))
-  }, [])
-
-  const label = STAGES[Math.min(stage, STAGES.length - 1)].label
-
+/** Live, server-emitted short steps. No timers and no chain-of-thought. */
+export function ThinkingIndicator({ steps = [] }: { steps?: ProgressStep[] }) {
+  const visible = steps.slice(-4)
   return (
     <div
       role="status"
       aria-live="polite"
-      aria-label={`一寸${label.replace(/…$/, '')}`}
+      aria-label="一寸正在处理"
       data-testid="thinking-indicator"
-      className="msg-rise flex w-full items-start gap-2.5"
+      className="msg-rise flex w-full min-w-0 items-start gap-2.5"
     >
       <span aria-hidden="true" className="leaf-seal mt-0.5 grid size-8 shrink-0 place-items-center rounded-full">
         <span className="font-display text-[15px] font-semibold leading-none text-[var(--paper-50)]">寸</span>
       </span>
-      <div className="flex min-w-0 items-center gap-2.5 rounded-[18px] rounded-tl-[7px] border border-[var(--line-soft)] bg-[var(--surface)]/70 px-3.5 py-2.5">
-        <span className="flex items-center gap-1" aria-hidden="true">
-          <span className="thinking-dot size-1.5 rounded-full bg-[var(--leaf-700)]" />
-          <span className="thinking-dot size-1.5 rounded-full bg-[var(--leaf-700)]" />
-          <span className="thinking-dot size-1.5 rounded-full bg-[var(--leaf-700)]" />
-        </span>
-        <span className="text-sm leading-6 tracking-[0.02em] text-[var(--ink-600)]">{label}</span>
+      <div className="reply-note progress-note min-w-0">
+        <div className="flex items-center gap-2 text-[11px] font-medium leading-5 tracking-[0.1em] text-[var(--leaf-700)]">
+          <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
+          处理中
+        </div>
+        {visible.length > 0 && (
+          <ol className="mt-1.5 grid gap-1.5" aria-label="处理步骤">
+            {visible.map((step) => (
+              <li key={step.key} className="flex items-start gap-2 text-[13.5px] leading-6 text-[var(--ink-600)]">
+                <span className="mt-[0.4rem] grid size-3.5 shrink-0 place-items-center" aria-hidden="true">
+                  {step.status === 'active'
+                    ? <LoaderCircle className="size-3.5 animate-spin text-[var(--leaf-700)]" />
+                    : step.status === 'failed'
+                      ? <CircleAlert className="size-3.5 text-[var(--danger)]" />
+                      : <Check className="size-3.5 text-[var(--leaf-700)]" />}
+                </span>
+                <span>{stepText(step)}</span>
+              </li>
+            ))}
+          </ol>
+        )}
       </div>
     </div>
   )

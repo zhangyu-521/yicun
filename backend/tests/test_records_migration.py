@@ -9,6 +9,7 @@ from pathlib import Path
 from alembic import command
 from alembic.config import Config as AlembicConfig
 from alembic.script import ScriptDirectory
+import sqlalchemy as sa
 from sqlalchemy.dialects import mysql
 from sqlalchemy.schema import CreateTable
 
@@ -18,6 +19,9 @@ import app.models  # noqa: F401
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 MIGRATION_PATH = BACKEND_DIR / "migrations" / "versions" / "20261222_0003_chat_records.py"
+TRACE_MIGRATION_PATH = (
+    BACKEND_DIR / "migrations" / "versions" / "20261223_0004_chat_message_trace.py"
+)
 
 NEW_TABLES = {
     "record_kinds",
@@ -57,12 +61,14 @@ def test_revision_chain_follows_workspace_sync() -> None:
     config.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
     script = ScriptDirectory.from_config(config)
     heads = script.get_heads()
-    assert heads == ["20261222_0003"]
-    revision = script.get_revision("20261222_0003")
+    assert heads == ["20261223_0004"]
+    revision = script.get_revision("20261223_0004")
     assert revision is not None
-    assert revision.down_revision == "20261221_0002"
-    lineage = [rev.revision for rev in script.walk_revisions(base="base", head="20261222_0003")]
-    assert lineage == ["20261222_0003", "20261221_0002", "20261221_0001"]
+    assert revision.down_revision == "20261222_0003"
+    lineage = [rev.revision for rev in script.walk_revisions(base="base", head="20261223_0004")]
+    assert lineage == [
+        "20261223_0004", "20261222_0003", "20261221_0002", "20261221_0001"
+    ]
 
 
 def test_upgrade_only_creates_new_tables_and_downgrade_only_drops_them() -> None:
@@ -104,6 +110,9 @@ def test_metadata_contract_and_mysql_ddl() -> None:
     chat = tables["chat_messages"]
     unique_names = {c.name for c in chat.constraints}
     assert "uq_chat_messages_user_client_message_id" in unique_names
+    assert "trace" in chat.c
+    assert chat.c.trace.nullable is True
+    assert isinstance(chat.c.trace.type, sa.JSON)
     blocks = tables["assistant_blocks"]
     assert "uq_assistant_blocks_message_position" in {c.name for c in blocks.constraints}
     assert {fk.target_fullname for fk in blocks.c.message_id.foreign_keys} == {"chat_messages.id"}
@@ -152,3 +161,20 @@ def test_offline_mysql_upgrade_and_downgrade_compile() -> None:
     dropped = set(re.findall(r"DROP TABLE (\w+)", sql_down))
     assert dropped == NEW_TABLES
     assert "ALTER TABLE" not in sql_down
+
+
+def test_trace_migration_only_adds_and_drops_nullable_json_column() -> None:
+    config = AlembicConfig(str(BACKEND_DIR / "alembic.ini"))
+    config.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
+    buffer_up = io.StringIO()
+    with redirect_stdout(buffer_up):
+        command.upgrade(config, "20261222_0003:20261223_0004", sql=True)
+    sql_up = buffer_up.getvalue()
+    assert "ALTER TABLE chat_messages ADD COLUMN trace JSON" in sql_up
+    assert "DROP TABLE" not in sql_up
+    buffer_down = io.StringIO()
+    with redirect_stdout(buffer_down):
+        command.downgrade(config, "20261223_0004:20261222_0003", sql=True)
+    sql_down = buffer_down.getvalue()
+    assert "ALTER TABLE chat_messages DROP COLUMN trace" in sql_down
+    assert "DROP TABLE" not in sql_down

@@ -1,15 +1,24 @@
 """Chat history and send endpoints for the authenticated user's timeline."""
 
+import json
+import logging
+import queue
+import threading
+from collections.abc import Iterator
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import StreamingResponse
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.auth import get_current_user_id
+from app.core.errors import APIError
 from app.db.session import get_db
 from app.schemas.chat import SendChatMessageRequest
 from app.schemas.error import openapi_error
 from app.services import chat as chat_service
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -60,15 +69,89 @@ def get_chat_messages(
 )
 def post_chat_message(
     payload: SendChatMessageRequest,
+    request: Request,
     db: DBDependency,
     user_id: UserDependency,
-) -> dict[str, Any]:
+) -> Any:
     """Send a user message and return the user + assistant messages."""
+    if "text/event-stream" not in request.headers.get("accept", "").lower():
+        return {
+            "data": chat_service.send_chat_message(
+                db,
+                user_id,
+                payload.content,
+                payload.clientMessageId,
+            )
+        }
+
+    # The service is synchronous and uses a blocking SQLAlchemy Session.  Run it
+    # with an independent session bound to the same engine, leaving the request
+    # dependency session untouched, and stream only queued progress summaries.
+    events: queue.Queue[tuple[str, dict[str, Any]] | None] = queue.Queue()
+    bind = db.get_bind()
+    factory = sessionmaker(
+        bind=bind, autoflush=False, expire_on_commit=False
+    )
+    recorder = {"closed": False}
+
+    def emit(event_name: str, data: dict[str, Any]) -> None:
+        if not recorder["closed"]:
+            events.put((event_name, data))
+
+    def worker() -> None:
+        try:
+            with factory() as worker_db:
+                data = chat_service.send_chat_message(
+                    worker_db,
+                    user_id,
+                    payload.content,
+                    payload.clientMessageId,
+                    on_progress=lambda step: emit(
+                        "progress", {"progress": step}
+                    ),
+                )
+            emit("done", {"data": data})
+        except APIError as exc:
+            emit("error", {"error": _error_payload(exc)})
+        except Exception:
+            logger.warning("chat stream generation failed")
+            emit("error", {"error": _error_payload(
+                APIError(500, "CHAT_PERSISTENCE_FAILED", "消息处理失败，请稍后重试")
+            )})
+        finally:
+            events.put(None)
+
+    threading.Thread(
+        target=worker, name="yicun-chat-stream", daemon=True
+    ).start()
+
+    def sse() -> Iterator[str]:
+        try:
+            while True:
+                item = events.get()
+                if item is None:
+                    break
+                event_name, data = item
+                yield (
+                    f"event: {event_name}\n"
+                    f"data: {json.dumps(data, ensure_ascii=False, separators=(',', ':'))}\n\n"
+                )
+        finally:
+            recorder["closed"] = True
+
+    return StreamingResponse(
+        sse(),
+        media_type="text/event-stream; charset=utf-8",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+def _error_payload(exc: APIError) -> dict[str, Any]:
     return {
-        "data": chat_service.send_chat_message(
-            db,
-            user_id,
-            payload.content,
-            payload.clientMessageId,
-        )
+        "code": exc.code,
+        "message": exc.message,
+        "fields": dict(exc.fields or {}),
     }

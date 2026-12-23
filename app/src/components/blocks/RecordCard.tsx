@@ -49,8 +49,8 @@ function RecordCardView({ data, ctx }: { data: RecordCardModel; ctx: BlockContex
     setFailure(null)
     const result = await ctx.onVoidRecord(data.recordId, data.version)
     setPendingKey((current) => (current === stateKey ? null : current))
-    if (!result.ok) {
-      setFailure({ key: stateKey, message: result.message || '撤销没有成功，请稍后重试。' })
+    if (!result.ok && result.message) {
+      setFailure({ key: stateKey, message: result.message })
     }
   }
 
