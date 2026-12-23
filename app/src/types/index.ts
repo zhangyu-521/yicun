@@ -44,6 +44,8 @@ export interface RecordCardProps {
   kind: string
   title: string
   tags: string[]
+  /** 可选只读事项：仅来自 data.tasks 的净化字符串列表（最多 20 条，每条不超过 200 字符）。 */
+  tasks?: string[]
   occurredOn: string
   status: RecordStatus
   version: number

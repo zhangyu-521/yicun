@@ -48,6 +48,8 @@ logger = logging.getLogger(__name__)
 
 ALLOWED_BLOCK_TYPES = BLOCK_TYPES
 REFERENCE_BLOCK_TYPES = frozenset({"record_card", "reminder_card", "confirm"})
+RECORD_CARD_TASKS_MAX_ITEMS = 20
+RECORD_CARD_TASK_MAX_LENGTH = 200
 
 
 class BlockValidationError(ValueError):
@@ -106,6 +108,30 @@ def wrap_block(block_type: str, props: Mapping[str, Any]) -> dict[str, Any]:
 # Canonical builders
 # ---------------------------------------------------------------------------
 
+def record_card_tasks(record: Record) -> list[str]:
+    """Return read-only task lines derived only from ``record.data["tasks"]``.
+
+    Only string items are kept; each is stripped, blank items are dropped, the
+    list is capped at 20 and each line at 200 characters.  Any other ``data``
+    keys are never copied into the card.
+    """
+    data = record.data if isinstance(record.data, dict) else {}
+    raw = data.get("tasks")
+    if not isinstance(raw, list):
+        return []
+    tasks: list[str] = []
+    for item in raw:
+        if not isinstance(item, str):
+            continue
+        text = item.strip()[:RECORD_CARD_TASK_MAX_LENGTH].strip()
+        if not text:
+            continue
+        tasks.append(text)
+        if len(tasks) >= RECORD_CARD_TASKS_MAX_ITEMS:
+            break
+    return tasks
+
+
 def record_card_props(
     record: Record,
     *,
@@ -162,6 +188,7 @@ def record_card_props(
         "category": record.category,
         "primary": primary,
         "metrics": metric_props,
+        "tasks": record_card_tasks(record),
         "status": record.status,
         "version": record.version,
         "updatedAt": format_utc(record.updated_at),

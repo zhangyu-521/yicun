@@ -1,0 +1,3408 @@
+{
+  "meta": {
+    "workspace": "E:\\desktop\\001",
+    "providerClass": "OpenAICompatibleProvider",
+    "model": "deepseek-v4.1-flash",
+    "ruleFallback": false,
+    "storage": "in-memory SQLite per run",
+    "clock": "2026-12-23 20:30 Asia/Shanghai (midnight variants: 01:00 Asia/Shanghai)",
+    "script": "scripts/verify_record_judgment_live.py",
+    "startedAt": "2026-12-23T15:20:13+00:00",
+    "finishedAt": "2026-12-23T15:22:09+00:00",
+    "jsonOut": "E:\\desktop\\001\\docs\\记录判断与工作日志-实模验收-2026-12-23-修复后.raw.json",
+    "totalResults": 36,
+    "counts": {
+      "PASS": 35,
+      "FAIL": 0,
+      "UNCERTAIN": 1,
+      "ERROR": 0
+    },
+    "thisInvocation": {
+      "results": 36,
+      "only": [
+        "s1",
+        "s3"
+      ],
+      "variants": [],
+      "runStart": 1,
+      "runs": 3,
+      "optionalRuns": 3,
+      "concurrency": 4,
+      "startedAt": "2026-12-23T15:20:13+00:00",
+      "finishedAt": "2026-12-23T15:22:09+00:00"
+    },
+    "invocations": [
+      {
+        "results": 36,
+        "only": [
+          "s1",
+          "s3"
+        ],
+        "variants": [],
+        "runStart": 1,
+        "runs": 3,
+        "optionalRuns": 3,
+        "concurrency": 4,
+        "startedAt": "2026-12-23T15:20:13+00:00",
+        "finishedAt": "2026-12-23T15:22:09+00:00"
+      }
+    ],
+    "reevaluatedAt": "2026-12-23T15:23:42+00:00"
+  },
+  "results": [
+    {
+      "case": "s1_duplicate",
+      "caseTitle": "同日明确重复记账：先午饭35元，再明确‘再记一笔/又吃了一顿’",
+      "core": true,
+      "variant": "v1",
+      "variantLabel": "午饭花了35元 → 再记一笔午饭35元",
+      "run": 1,
+      "status": "PASS",
+      "reason": "2 active expense records (35 CNY each), 2 record cards, no duplicate skip",
+      "elapsedSeconds": 36.44,
+      "turns": [
+        {
+          "text": "午饭花了35元",
+          "reply": "已记好：12月23日午饭支出 35 元（餐饮）。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 24.81,
+          "newRecords": [
+            {
+              "id": "9d8d2ff9-2fef-4a91-8d6b-8dd839866374",
+              "kind": "expense",
+              "title": "午饭 35 元",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "changedRecords": [],
+          "recordsAfter": [
+            {
+              "id": "9d8d2ff9-2fef-4a91-8d6b-8dd839866374",
+              "kind": "expense",
+              "title": "午饭 35 元",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "blocks": [
+            {
+              "type": "record_card",
+              "kind": "expense",
+              "title": "午饭 35 元",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "tasks": [],
+              "recordId": "9d8d2ff9-2fef-4a91-8d6b-8dd839866374"
+            }
+          ],
+          "toolExecs": [
+            {
+              "name": "create_record",
+              "status": "succeeded",
+              "errorCode": null,
+              "skipped": false,
+              "duplicate": false,
+              "resourceId": "9d8d2ff9-2fef-4a91-8d6b-8dd839866374",
+              "arguments": {
+                "tool": "create_record",
+                "kind": "expense",
+                "occurredOn": "2026-12-23",
+                "primaryUnit": "CNY"
+              }
+            }
+          ],
+          "providerCalls": [
+            {
+              "name": "create_record",
+              "args": {
+                "kind": "expense",
+                "occurredOn": "2026-12-23",
+                "primaryValue": "35",
+                "primaryUnit": "CNY",
+                "category": "餐饮",
+                "title": "午饭 35 元"
+              }
+            }
+          ],
+          "providerRounds": 2
+        },
+        {
+          "text": "再记一笔午饭35元",
+          "reply": "已再记一笔：12月23日午饭支出 35 元（餐饮）。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 11.52,
+          "newRecords": [
+            {
+              "id": "7e69870c-aa54-43e8-af04-6d550b292afa",
+              "kind": "expense",
+              "title": "午饭 35 元",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "changedRecords": [],
+          "recordsAfter": [
+            {
+              "id": "9d8d2ff9-2fef-4a91-8d6b-8dd839866374",
+              "kind": "expense",
+              "title": "午饭 35 元",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            },
+            {
+              "id": "7e69870c-aa54-43e8-af04-6d550b292afa",
+              "kind": "expense",
+              "title": "午饭 35 元",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "blocks": [
+            {
+              "type": "record_card",
+              "kind": "expense",
+              "title": "午饭 35 元",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "tasks": [],
+              "recordId": "7e69870c-aa54-43e8-af04-6d550b292afa"
+            }
+          ],
+          "toolExecs": [
+            {
+              "name": "create_record",
+              "status": "succeeded",
+              "errorCode": null,
+              "skipped": false,
+              "duplicate": false,
+              "resourceId": "7e69870c-aa54-43e8-af04-6d550b292afa",
+              "arguments": {
+                "tool": "create_record",
+                "kind": "expense",
+                "occurredOn": "2026-12-23",
+                "primaryUnit": "CNY"
+              }
+            }
+          ],
+          "providerCalls": [
+            {
+              "name": "create_record",
+              "args": {
+                "kind": "expense",
+                "occurredOn": "2026-12-23",
+                "primaryValue": "35",
+                "primaryUnit": "CNY",
+                "category": "餐饮",
+                "title": "午饭 35 元"
+              }
+            }
+          ],
+          "providerRounds": 2
+        }
+      ]
+    },
+    {
+      "case": "s1_duplicate",
+      "caseTitle": "同日明确重复记账：先午饭35元，再明确‘再记一笔/又吃了一顿’",
+      "core": true,
+      "variant": "v1",
+      "variantLabel": "午饭花了35元 → 再记一笔午饭35元",
+      "run": 2,
+      "status": "PASS",
+      "reason": "2 active expense records (35 CNY each), 2 record cards, no duplicate skip",
+      "elapsedSeconds": 13.89,
+      "turns": [
+        {
+          "text": "午饭花了35元",
+          "reply": "已记下：午饭 35 元（餐饮，2026-12-23）。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 10.23,
+          "newRecords": [
+            {
+              "id": "429a0bc3-118e-44e9-a378-cde5913eb7d7",
+              "kind": "expense",
+              "title": "午饭",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "changedRecords": [],
+          "recordsAfter": [
+            {
+              "id": "429a0bc3-118e-44e9-a378-cde5913eb7d7",
+              "kind": "expense",
+              "title": "午饭",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "blocks": [
+            {
+              "type": "record_card",
+              "kind": "expense",
+              "title": "午饭",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "tasks": [],
+              "recordId": "429a0bc3-118e-44e9-a378-cde5913eb7d7"
+            }
+          ],
+          "toolExecs": [
+            {
+              "name": "create_record",
+              "status": "succeeded",
+              "errorCode": null,
+              "skipped": false,
+              "duplicate": false,
+              "resourceId": "429a0bc3-118e-44e9-a378-cde5913eb7d7",
+              "arguments": {
+                "tool": "create_record",
+                "kind": "expense",
+                "occurredOn": "2026-12-23",
+                "primaryUnit": "CNY"
+              }
+            }
+          ],
+          "providerCalls": [
+            {
+              "name": "create_record",
+              "args": {
+                "kind": "expense",
+                "occurredOn": "2026-12-23",
+                "primaryValue": "35",
+                "primaryUnit": "CNY",
+                "category": "餐饮",
+                "title": "午饭"
+              }
+            }
+          ],
+          "providerRounds": 2
+        },
+        {
+          "text": "再记一笔午饭35元",
+          "reply": "又记了一笔：午饭 35 元（餐饮，2026-12-23）。今天午饭一共两笔，共 70 元。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 3.55,
+          "newRecords": [
+            {
+              "id": "d6002c96-a812-4019-a721-892a5ffd998c",
+              "kind": "expense",
+              "title": "午饭",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "changedRecords": [],
+          "recordsAfter": [
+            {
+              "id": "429a0bc3-118e-44e9-a378-cde5913eb7d7",
+              "kind": "expense",
+              "title": "午饭",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            },
+            {
+              "id": "d6002c96-a812-4019-a721-892a5ffd998c",
+              "kind": "expense",
+              "title": "午饭",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "blocks": [
+            {
+              "type": "record_card",
+              "kind": "expense",
+              "title": "午饭",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "tasks": [],
+              "recordId": "d6002c96-a812-4019-a721-892a5ffd998c"
+            }
+          ],
+          "toolExecs": [
+            {
+              "name": "create_record",
+              "status": "succeeded",
+              "errorCode": null,
+              "skipped": false,
+              "duplicate": false,
+              "resourceId": "d6002c96-a812-4019-a721-892a5ffd998c",
+              "arguments": {
+                "tool": "create_record",
+                "kind": "expense",
+                "occurredOn": "2026-12-23",
+                "primaryUnit": "CNY"
+              }
+            }
+          ],
+          "providerCalls": [
+            {
+              "name": "create_record",
+              "args": {
+                "kind": "expense",
+                "occurredOn": "2026-12-23",
+                "primaryValue": "35",
+                "primaryUnit": "CNY",
+                "category": "餐饮",
+                "title": "午饭"
+              }
+            }
+          ],
+          "providerRounds": 2
+        }
+      ]
+    },
+    {
+      "case": "s1_duplicate",
+      "caseTitle": "同日明确重复记账：先午饭35元，再明确‘再记一笔/又吃了一顿’",
+      "core": true,
+      "variant": "v1",
+      "variantLabel": "午饭花了35元 → 再记一笔午饭35元",
+      "run": 3,
+      "status": "PASS",
+      "reason": "2 active expense records (35 CNY each), 2 record cards, no duplicate skip",
+      "elapsedSeconds": 17.03,
+      "turns": [
+        {
+          "text": "午饭花了35元",
+          "reply": "已记下：今天午饭 35 元，餐饮支出。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 10.7,
+          "newRecords": [
+            {
+              "id": "5eef8f1e-1fb7-4e21-88b0-7dcda0a258ba",
+              "kind": "expense",
+              "title": "午饭",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "changedRecords": [],
+          "recordsAfter": [
+            {
+              "id": "5eef8f1e-1fb7-4e21-88b0-7dcda0a258ba",
+              "kind": "expense",
+              "title": "午饭",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "blocks": [
+            {
+              "type": "record_card",
+              "kind": "expense",
+              "title": "午饭",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "tasks": [],
+              "recordId": "5eef8f1e-1fb7-4e21-88b0-7dcda0a258ba"
+            }
+          ],
+          "toolExecs": [
+            {
+              "name": "create_record",
+              "status": "succeeded",
+              "errorCode": null,
+              "skipped": false,
+              "duplicate": false,
+              "resourceId": "5eef8f1e-1fb7-4e21-88b0-7dcda0a258ba",
+              "arguments": {
+                "tool": "create_record",
+                "kind": "expense",
+                "occurredOn": "2026-12-23",
+                "primaryUnit": "CNY"
+              }
+            }
+          ],
+          "providerCalls": [
+            {
+              "name": "create_record",
+              "args": {
+                "kind": "expense",
+                "occurredOn": "2026-12-23",
+                "primaryValue": "35",
+                "primaryUnit": "CNY",
+                "category": "餐饮",
+                "title": "午饭"
+              }
+            }
+          ],
+          "providerRounds": 2
+        },
+        {
+          "text": "再记一笔午饭35元",
+          "reply": "又记了一笔：今天午饭 35 元，餐饮支出（这是今天的第二笔午饭记录）。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 6.22,
+          "newRecords": [
+            {
+              "id": "f974cf42-0d02-42fc-ac05-9821702efe70",
+              "kind": "expense",
+              "title": "午饭",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "changedRecords": [],
+          "recordsAfter": [
+            {
+              "id": "5eef8f1e-1fb7-4e21-88b0-7dcda0a258ba",
+              "kind": "expense",
+              "title": "午饭",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            },
+            {
+              "id": "f974cf42-0d02-42fc-ac05-9821702efe70",
+              "kind": "expense",
+              "title": "午饭",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "blocks": [
+            {
+              "type": "record_card",
+              "kind": "expense",
+              "title": "午饭",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "tasks": [],
+              "recordId": "f974cf42-0d02-42fc-ac05-9821702efe70"
+            }
+          ],
+          "toolExecs": [
+            {
+              "name": "create_record",
+              "status": "succeeded",
+              "errorCode": null,
+              "skipped": false,
+              "duplicate": false,
+              "resourceId": "f974cf42-0d02-42fc-ac05-9821702efe70",
+              "arguments": {
+                "tool": "create_record",
+                "kind": "expense",
+                "occurredOn": "2026-12-23",
+                "primaryUnit": "CNY"
+              }
+            }
+          ],
+          "providerCalls": [
+            {
+              "name": "query_records",
+              "args": {
+                "kind": "expense",
+                "occurredOnFrom": "2026-12-23",
+                "occurredOnTo": "2026-12-23",
+                "limit": 5
+              }
+            },
+            {
+              "name": "create_record",
+              "args": {
+                "kind": "expense",
+                "occurredOn": "2026-12-23",
+                "primaryValue": "35",
+                "primaryUnit": "CNY",
+                "category": "餐饮",
+                "title": "午饭"
+              }
+            }
+          ],
+          "providerRounds": 3
+        }
+      ]
+    },
+    {
+      "case": "s1_duplicate",
+      "caseTitle": "同日明确重复记账：先午饭35元，再明确‘再记一笔/又吃了一顿’",
+      "core": true,
+      "variant": "v2",
+      "variantLabel": "午饭花了35元 → 又吃了一顿午饭，花了35元",
+      "run": 1,
+      "status": "PASS",
+      "reason": "2 active expense records (35 CNY each), 2 record cards, no duplicate skip",
+      "elapsedSeconds": 16.67,
+      "turns": [
+        {
+          "text": "午饭花了35元",
+          "reply": "已记下：今天（2026-12-23）的午饭花了 35 元，分类为餐饮。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 12.41,
+          "newRecords": [
+            {
+              "id": "3dc1d376-1d99-4892-8a49-44efe02547c4",
+              "kind": "expense",
+              "title": "午饭 35 元",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": [
+                "note"
+              ]
+            }
+          ],
+          "changedRecords": [],
+          "recordsAfter": [
+            {
+              "id": "3dc1d376-1d99-4892-8a49-44efe02547c4",
+              "kind": "expense",
+              "title": "午饭 35 元",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": [
+                "note"
+              ]
+            }
+          ],
+          "blocks": [
+            {
+              "type": "record_card",
+              "kind": "expense",
+              "title": "午饭 35 元",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "tasks": [],
+              "recordId": "3dc1d376-1d99-4892-8a49-44efe02547c4"
+            }
+          ],
+          "toolExecs": [
+            {
+              "name": "create_record",
+              "status": "succeeded",
+              "errorCode": null,
+              "skipped": false,
+              "duplicate": false,
+              "resourceId": "3dc1d376-1d99-4892-8a49-44efe02547c4",
+              "arguments": {
+                "tool": "create_record",
+                "kind": "expense",
+                "occurredOn": "2026-12-23",
+                "primaryUnit": "CNY"
+              }
+            }
+          ],
+          "providerCalls": [
+            {
+              "name": "create_record",
+              "args": {
+                "kind": "expense",
+                "occurredOn": "2026-12-23",
+                "primaryValue": "35",
+                "primaryUnit": "CNY",
+                "category": "餐饮",
+                "title": "午饭 35 元",
+                "dataKeys": [
+                  "note"
+                ]
+              }
+            }
+          ],
+          "providerRounds": 2
+        },
+        {
+          "text": "又吃了一顿午饭，花了35元",
+          "reply": "又记了一笔：今天（2026-12-23）的午饭，35 元，分类为餐饮。今天午饭目前共两条记录。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 4.16,
+          "newRecords": [
+            {
+              "id": "f20020ca-407e-411a-a219-ac73a42b7c0a",
+              "kind": "expense",
+              "title": "午饭 35 元",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "changedRecords": [],
+          "recordsAfter": [
+            {
+              "id": "3dc1d376-1d99-4892-8a49-44efe02547c4",
+              "kind": "expense",
+              "title": "午饭 35 元",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": [
+                "note"
+              ]
+            },
+            {
+              "id": "f20020ca-407e-411a-a219-ac73a42b7c0a",
+              "kind": "expense",
+              "title": "午饭 35 元",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "blocks": [
+            {
+              "type": "record_card",
+              "kind": "expense",
+              "title": "午饭 35 元",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "tasks": [],
+              "recordId": "f20020ca-407e-411a-a219-ac73a42b7c0a"
+            }
+          ],
+          "toolExecs": [
+            {
+              "name": "create_record",
+              "status": "succeeded",
+              "errorCode": null,
+              "skipped": false,
+              "duplicate": false,
+              "resourceId": "f20020ca-407e-411a-a219-ac73a42b7c0a",
+              "arguments": {
+                "tool": "create_record",
+                "kind": "expense",
+                "occurredOn": "2026-12-23",
+                "primaryUnit": "CNY"
+              }
+            }
+          ],
+          "providerCalls": [
+            {
+              "name": "create_record",
+              "args": {
+                "kind": "expense",
+                "occurredOn": "2026-12-23",
+                "primaryValue": "35",
+                "primaryUnit": "CNY",
+                "category": "餐饮",
+                "title": "午饭 35 元"
+              }
+            }
+          ],
+          "providerRounds": 2
+        }
+      ]
+    },
+    {
+      "case": "s1_duplicate",
+      "caseTitle": "同日明确重复记账：先午饭35元，再明确‘再记一笔/又吃了一顿’",
+      "core": true,
+      "variant": "v2",
+      "variantLabel": "午饭花了35元 → 又吃了一顿午饭，花了35元",
+      "run": 2,
+      "status": "PASS",
+      "reason": "2 active expense records (35 CNY each), 2 record cards, no duplicate skip",
+      "elapsedSeconds": 23.66,
+      "turns": [
+        {
+          "text": "午饭花了35元",
+          "reply": "已记下：今天午饭支出 35 元，记在“餐饮”分类里。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 11.45,
+          "newRecords": [
+            {
+              "id": "b0526cb3-fc9b-49f0-9199-2ae9ef73bcc3",
+              "kind": "expense",
+              "title": "午饭",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "changedRecords": [],
+          "recordsAfter": [
+            {
+              "id": "b0526cb3-fc9b-49f0-9199-2ae9ef73bcc3",
+              "kind": "expense",
+              "title": "午饭",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "blocks": [
+            {
+              "type": "record_card",
+              "kind": "expense",
+              "title": "午饭",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "tasks": [],
+              "recordId": "b0526cb3-fc9b-49f0-9199-2ae9ef73bcc3"
+            }
+          ],
+          "toolExecs": [
+            {
+              "name": "create_record",
+              "status": "succeeded",
+              "errorCode": null,
+              "skipped": false,
+              "duplicate": false,
+              "resourceId": "b0526cb3-fc9b-49f0-9199-2ae9ef73bcc3",
+              "arguments": {
+                "tool": "create_record",
+                "kind": "expense",
+                "occurredOn": "2026-12-23",
+                "primaryUnit": "CNY"
+              }
+            }
+          ],
+          "providerCalls": [
+            {
+              "name": "create_record",
+              "args": {
+                "kind": "expense",
+                "occurredOn": "2026-12-23",
+                "primaryValue": "35",
+                "primaryUnit": "CNY",
+                "category": "餐饮",
+                "title": "午饭"
+              }
+            }
+          ],
+          "providerRounds": 2
+        },
+        {
+          "text": "又吃了一顿午饭，花了35元",
+          "reply": "又记了一笔：今天午饭支出 35 元，归在“餐饮”分类。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 12.19,
+          "newRecords": [
+            {
+              "id": "1c2078ec-c43a-48e3-8681-b014cd161cfc",
+              "kind": "expense",
+              "title": "午饭",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "changedRecords": [],
+          "recordsAfter": [
+            {
+              "id": "b0526cb3-fc9b-49f0-9199-2ae9ef73bcc3",
+              "kind": "expense",
+              "title": "午饭",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            },
+            {
+              "id": "1c2078ec-c43a-48e3-8681-b014cd161cfc",
+              "kind": "expense",
+              "title": "午饭",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "blocks": [
+            {
+              "type": "record_card",
+              "kind": "expense",
+              "title": "午饭",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "tasks": [],
+              "recordId": "1c2078ec-c43a-48e3-8681-b014cd161cfc"
+            }
+          ],
+          "toolExecs": [
+            {
+              "name": "create_record",
+              "status": "succeeded",
+              "errorCode": null,
+              "skipped": false,
+              "duplicate": false,
+              "resourceId": "1c2078ec-c43a-48e3-8681-b014cd161cfc",
+              "arguments": {
+                "tool": "create_record",
+                "kind": "expense",
+                "occurredOn": "2026-12-23",
+                "primaryUnit": "CNY"
+              }
+            }
+          ],
+          "providerCalls": [
+            {
+              "name": "create_record",
+              "args": {
+                "kind": "expense",
+                "occurredOn": "2026-12-23",
+                "primaryValue": "35",
+                "primaryUnit": "CNY",
+                "category": "餐饮",
+                "title": "午饭"
+              }
+            }
+          ],
+          "providerRounds": 2
+        }
+      ]
+    },
+    {
+      "case": "s1_duplicate",
+      "caseTitle": "同日明确重复记账：先午饭35元，再明确‘再记一笔/又吃了一顿’",
+      "core": true,
+      "variant": "v2",
+      "variantLabel": "午饭花了35元 → 又吃了一顿午饭，花了35元",
+      "run": 3,
+      "status": "PASS",
+      "reason": "2 active expense records (35 CNY each), 2 record cards, no duplicate skip",
+      "elapsedSeconds": 12.55,
+      "turns": [
+        {
+          "text": "午饭花了35元",
+          "reply": "已记下：今天午饭 35 元，归入餐饮。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 8.62,
+          "newRecords": [
+            {
+              "id": "862093d5-be14-4f78-9039-f865652421e7",
+              "kind": "expense",
+              "title": "午饭 35 元",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "changedRecords": [],
+          "recordsAfter": [
+            {
+              "id": "862093d5-be14-4f78-9039-f865652421e7",
+              "kind": "expense",
+              "title": "午饭 35 元",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "blocks": [
+            {
+              "type": "record_card",
+              "kind": "expense",
+              "title": "午饭 35 元",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "tasks": [],
+              "recordId": "862093d5-be14-4f78-9039-f865652421e7"
+            }
+          ],
+          "toolExecs": [
+            {
+              "name": "create_record",
+              "status": "succeeded",
+              "errorCode": null,
+              "skipped": false,
+              "duplicate": false,
+              "resourceId": "862093d5-be14-4f78-9039-f865652421e7",
+              "arguments": {
+                "tool": "create_record",
+                "kind": "expense",
+                "occurredOn": "2026-12-23",
+                "primaryUnit": "CNY"
+              }
+            }
+          ],
+          "providerCalls": [
+            {
+              "name": "create_record",
+              "args": {
+                "kind": "expense",
+                "occurredOn": "2026-12-23",
+                "primaryValue": "35",
+                "primaryUnit": "CNY",
+                "category": "餐饮",
+                "title": "午饭 35 元"
+              }
+            }
+          ],
+          "providerRounds": 2
+        },
+        {
+          "text": "又吃了一顿午饭，花了35元",
+          "reply": "又记了一笔：今天第二顿午饭 35 元，归入餐饮。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 3.89,
+          "newRecords": [
+            {
+              "id": "328e8c90-bd7a-41b5-b8c8-c8e982459962",
+              "kind": "expense",
+              "title": "午饭 35 元",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "changedRecords": [],
+          "recordsAfter": [
+            {
+              "id": "862093d5-be14-4f78-9039-f865652421e7",
+              "kind": "expense",
+              "title": "午饭 35 元",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            },
+            {
+              "id": "328e8c90-bd7a-41b5-b8c8-c8e982459962",
+              "kind": "expense",
+              "title": "午饭 35 元",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "blocks": [
+            {
+              "type": "record_card",
+              "kind": "expense",
+              "title": "午饭 35 元",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "tasks": [],
+              "recordId": "328e8c90-bd7a-41b5-b8c8-c8e982459962"
+            }
+          ],
+          "toolExecs": [
+            {
+              "name": "create_record",
+              "status": "succeeded",
+              "errorCode": null,
+              "skipped": false,
+              "duplicate": false,
+              "resourceId": "328e8c90-bd7a-41b5-b8c8-c8e982459962",
+              "arguments": {
+                "tool": "create_record",
+                "kind": "expense",
+                "occurredOn": "2026-12-23",
+                "primaryUnit": "CNY"
+              }
+            }
+          ],
+          "providerCalls": [
+            {
+              "name": "create_record",
+              "args": {
+                "kind": "expense",
+                "occurredOn": "2026-12-23",
+                "primaryValue": "35",
+                "primaryUnit": "CNY",
+                "category": "餐饮",
+                "title": "午饭 35 元"
+              }
+            }
+          ],
+          "providerRounds": 2
+        }
+      ]
+    },
+    {
+      "case": "s1_duplicate",
+      "caseTitle": "同日明确重复记账：先午饭35元，再明确‘再记一笔/又吃了一顿’",
+      "core": true,
+      "variant": "v3",
+      "variantLabel": "今天午饭花了35元 → 今天中午又吃了一顿午饭，花了35元",
+      "run": 1,
+      "status": "PASS",
+      "reason": "2 active expense records (35 CNY each), 2 record cards, no duplicate skip",
+      "elapsedSeconds": 9.67,
+      "turns": [
+        {
+          "text": "今天午饭花了35元",
+          "reply": "已记录：今天（12月23日）午饭支出 35 元，分类餐饮。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 4.3,
+          "newRecords": [
+            {
+              "id": "722e6fdd-9f4c-4847-80d2-008fd1d75cd9",
+              "kind": "expense",
+              "title": "午饭",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "changedRecords": [],
+          "recordsAfter": [
+            {
+              "id": "722e6fdd-9f4c-4847-80d2-008fd1d75cd9",
+              "kind": "expense",
+              "title": "午饭",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "blocks": [
+            {
+              "type": "record_card",
+              "kind": "expense",
+              "title": "午饭",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "tasks": [],
+              "recordId": "722e6fdd-9f4c-4847-80d2-008fd1d75cd9"
+            }
+          ],
+          "toolExecs": [
+            {
+              "name": "create_record",
+              "status": "succeeded",
+              "errorCode": null,
+              "skipped": false,
+              "duplicate": false,
+              "resourceId": "722e6fdd-9f4c-4847-80d2-008fd1d75cd9",
+              "arguments": {
+                "tool": "create_record",
+                "kind": "expense",
+                "occurredOn": "2026-12-23",
+                "primaryUnit": "CNY"
+              }
+            }
+          ],
+          "providerCalls": [
+            {
+              "name": "create_record",
+              "args": {
+                "kind": "expense",
+                "occurredOn": "2026-12-23",
+                "primaryValue": "35",
+                "primaryUnit": "CNY",
+                "category": "餐饮",
+                "title": "午饭"
+              }
+            }
+          ],
+          "providerRounds": 2
+        },
+        {
+          "text": "今天中午又吃了一顿午饭，花了35元",
+          "reply": "已另记一条：今天（12月23日）午饭（第二顿）35 元，分类餐饮。今天两顿午饭共 70 元。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 5.34,
+          "newRecords": [
+            {
+              "id": "47d555d1-da4d-42b3-b18c-9e6dd2dec5fb",
+              "kind": "expense",
+              "title": "午饭（第二顿）",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "changedRecords": [],
+          "recordsAfter": [
+            {
+              "id": "722e6fdd-9f4c-4847-80d2-008fd1d75cd9",
+              "kind": "expense",
+              "title": "午饭",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            },
+            {
+              "id": "47d555d1-da4d-42b3-b18c-9e6dd2dec5fb",
+              "kind": "expense",
+              "title": "午饭（第二顿）",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "blocks": [
+            {
+              "type": "record_card",
+              "kind": "expense",
+              "title": "午饭（第二顿）",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "tasks": [],
+              "recordId": "47d555d1-da4d-42b3-b18c-9e6dd2dec5fb"
+            }
+          ],
+          "toolExecs": [
+            {
+              "name": "create_record",
+              "status": "succeeded",
+              "errorCode": null,
+              "skipped": false,
+              "duplicate": false,
+              "resourceId": "47d555d1-da4d-42b3-b18c-9e6dd2dec5fb",
+              "arguments": {
+                "tool": "create_record",
+                "kind": "expense",
+                "occurredOn": "2026-12-23",
+                "primaryUnit": "CNY"
+              }
+            }
+          ],
+          "providerCalls": [
+            {
+              "name": "create_record",
+              "args": {
+                "kind": "expense",
+                "occurredOn": "2026-12-23",
+                "primaryValue": "35",
+                "primaryUnit": "CNY",
+                "category": "餐饮",
+                "title": "午饭（第二顿）"
+              }
+            }
+          ],
+          "providerRounds": 2
+        }
+      ]
+    },
+    {
+      "case": "s1_duplicate",
+      "caseTitle": "同日明确重复记账：先午饭35元，再明确‘再记一笔/又吃了一顿’",
+      "core": true,
+      "variant": "v3",
+      "variantLabel": "今天午饭花了35元 → 今天中午又吃了一顿午饭，花了35元",
+      "run": 2,
+      "status": "PASS",
+      "reason": "2 active expense records (35 CNY each), 2 record cards, no duplicate skip",
+      "elapsedSeconds": 9.27,
+      "turns": [
+        {
+          "text": "今天午饭花了35元",
+          "reply": "已记下：今天（12月23日）午饭支出 35 元，分类为餐饮。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 4.52,
+          "newRecords": [
+            {
+              "id": "42b16ff6-a30e-431f-aebb-205aac7a1127",
+              "kind": "expense",
+              "title": "午饭 35 元",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "changedRecords": [],
+          "recordsAfter": [
+            {
+              "id": "42b16ff6-a30e-431f-aebb-205aac7a1127",
+              "kind": "expense",
+              "title": "午饭 35 元",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "blocks": [
+            {
+              "type": "record_card",
+              "kind": "expense",
+              "title": "午饭 35 元",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "tasks": [],
+              "recordId": "42b16ff6-a30e-431f-aebb-205aac7a1127"
+            }
+          ],
+          "toolExecs": [
+            {
+              "name": "create_record",
+              "status": "succeeded",
+              "errorCode": null,
+              "skipped": false,
+              "duplicate": false,
+              "resourceId": "42b16ff6-a30e-431f-aebb-205aac7a1127",
+              "arguments": {
+                "tool": "create_record",
+                "kind": "expense",
+                "occurredOn": "2026-12-23",
+                "primaryUnit": "CNY"
+              }
+            }
+          ],
+          "providerCalls": [
+            {
+              "name": "create_record",
+              "args": {
+                "kind": "expense",
+                "occurredOn": "2026-12-23",
+                "primaryValue": "35",
+                "primaryUnit": "CNY",
+                "category": "餐饮",
+                "title": "午饭 35 元"
+              }
+            }
+          ],
+          "providerRounds": 2
+        },
+        {
+          "text": "今天中午又吃了一顿午饭，花了35元",
+          "reply": "已另记一笔：今天（12月23日）午饭支出 35 元，分类餐饮。今天午饭共两笔，合计 70 元。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 4.73,
+          "newRecords": [
+            {
+              "id": "2f53fca8-22ec-4a96-b50a-68d7845abcce",
+              "kind": "expense",
+              "title": "午饭 35 元",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "changedRecords": [],
+          "recordsAfter": [
+            {
+              "id": "42b16ff6-a30e-431f-aebb-205aac7a1127",
+              "kind": "expense",
+              "title": "午饭 35 元",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            },
+            {
+              "id": "2f53fca8-22ec-4a96-b50a-68d7845abcce",
+              "kind": "expense",
+              "title": "午饭 35 元",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "blocks": [
+            {
+              "type": "record_card",
+              "kind": "expense",
+              "title": "午饭 35 元",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "tasks": [],
+              "recordId": "2f53fca8-22ec-4a96-b50a-68d7845abcce"
+            }
+          ],
+          "toolExecs": [
+            {
+              "name": "create_record",
+              "status": "succeeded",
+              "errorCode": null,
+              "skipped": false,
+              "duplicate": false,
+              "resourceId": "2f53fca8-22ec-4a96-b50a-68d7845abcce",
+              "arguments": {
+                "tool": "create_record",
+                "kind": "expense",
+                "occurredOn": "2026-12-23",
+                "primaryUnit": "CNY"
+              }
+            }
+          ],
+          "providerCalls": [
+            {
+              "name": "create_record",
+              "args": {
+                "kind": "expense",
+                "occurredOn": "2026-12-23",
+                "primaryValue": "35",
+                "primaryUnit": "CNY",
+                "category": "餐饮",
+                "title": "午饭 35 元"
+              }
+            }
+          ],
+          "providerRounds": 2
+        }
+      ]
+    },
+    {
+      "case": "s1_duplicate",
+      "caseTitle": "同日明确重复记账：先午饭35元，再明确‘再记一笔/又吃了一顿’",
+      "core": true,
+      "variant": "v3",
+      "variantLabel": "今天午饭花了35元 → 今天中午又吃了一顿午饭，花了35元",
+      "run": 3,
+      "status": "PASS",
+      "reason": "2 active expense records (35 CNY each), 2 record cards, no duplicate skip",
+      "elapsedSeconds": 9.38,
+      "turns": [
+        {
+          "text": "今天午饭花了35元",
+          "reply": "已记下：今天午饭支出 35 元，分类为餐饮。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 3.98,
+          "newRecords": [
+            {
+              "id": "00a2d986-789e-4502-84f9-c9933c48b3b2",
+              "kind": "expense",
+              "title": "午饭",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "changedRecords": [],
+          "recordsAfter": [
+            {
+              "id": "00a2d986-789e-4502-84f9-c9933c48b3b2",
+              "kind": "expense",
+              "title": "午饭",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "blocks": [
+            {
+              "type": "record_card",
+              "kind": "expense",
+              "title": "午饭",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "tasks": [],
+              "recordId": "00a2d986-789e-4502-84f9-c9933c48b3b2"
+            }
+          ],
+          "toolExecs": [
+            {
+              "name": "create_record",
+              "status": "succeeded",
+              "errorCode": null,
+              "skipped": false,
+              "duplicate": false,
+              "resourceId": "00a2d986-789e-4502-84f9-c9933c48b3b2",
+              "arguments": {
+                "tool": "create_record",
+                "kind": "expense",
+                "occurredOn": "2026-12-23",
+                "primaryUnit": "CNY"
+              }
+            }
+          ],
+          "providerCalls": [
+            {
+              "name": "create_record",
+              "args": {
+                "kind": "expense",
+                "occurredOn": "2026-12-23",
+                "primaryValue": "35",
+                "primaryUnit": "CNY",
+                "category": "餐饮",
+                "title": "午饭"
+              }
+            }
+          ],
+          "providerRounds": 2
+        },
+        {
+          "text": "今天中午又吃了一顿午饭，花了35元",
+          "reply": "已另记一笔：今天午饭支出 35 元（餐饮）。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 5.39,
+          "newRecords": [
+            {
+              "id": "95b33124-b08a-45b7-8166-f0bb659a7614",
+              "kind": "expense",
+              "title": "午饭",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "changedRecords": [],
+          "recordsAfter": [
+            {
+              "id": "00a2d986-789e-4502-84f9-c9933c48b3b2",
+              "kind": "expense",
+              "title": "午饭",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            },
+            {
+              "id": "95b33124-b08a-45b7-8166-f0bb659a7614",
+              "kind": "expense",
+              "title": "午饭",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "35.000000",
+              "primaryUnit": "CNY",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "blocks": [
+            {
+              "type": "record_card",
+              "kind": "expense",
+              "title": "午饭",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "tasks": [],
+              "recordId": "95b33124-b08a-45b7-8166-f0bb659a7614"
+            }
+          ],
+          "toolExecs": [
+            {
+              "name": "create_record",
+              "status": "succeeded",
+              "errorCode": null,
+              "skipped": false,
+              "duplicate": false,
+              "resourceId": "95b33124-b08a-45b7-8166-f0bb659a7614",
+              "arguments": {
+                "tool": "create_record",
+                "kind": "expense",
+                "occurredOn": "2026-12-23",
+                "primaryUnit": "CNY"
+              }
+            }
+          ],
+          "providerCalls": [
+            {
+              "name": "create_record",
+              "args": {
+                "kind": "expense",
+                "occurredOn": "2026-12-23",
+                "primaryValue": "35",
+                "primaryUnit": "CNY",
+                "category": "餐饮",
+                "title": "午饭"
+              }
+            }
+          ],
+          "providerRounds": 2
+        }
+      ]
+    },
+    {
+      "case": "s3a_friday_sleep",
+      "caseTitle": "明确指定睡眠：周三说‘周五晚上那次睡了7小时’→ 期望 2026-12-25",
+      "core": true,
+      "variant": "v1",
+      "variantLabel": "周五晚上那次睡了7小时",
+      "run": 1,
+      "status": "PASS",
+      "reason": "1 sleep record occurredOn=2026-12-18 (specified Friday), 1 record card",
+      "elapsedSeconds": 67.3,
+      "turns": [
+        {
+          "text": "周五晚上那次睡了7小时",
+          "reply": "已记好：上周五（12月18日）的睡眠 7 小时。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 67.28,
+          "newRecords": [
+            {
+              "id": "75fe22e4-f38b-4d39-89e5-d75bf89d2ae0",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-18",
+              "status": "active",
+              "primaryValue": "7.000000",
+              "primaryUnit": "hour",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "changedRecords": [],
+          "recordsAfter": [
+            {
+              "id": "75fe22e4-f38b-4d39-89e5-d75bf89d2ae0",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-18",
+              "status": "active",
+              "primaryValue": "7.000000",
+              "primaryUnit": "hour",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "blocks": [
+            {
+              "type": "record_card",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-18",
+              "status": "active",
+              "tasks": [],
+              "recordId": "75fe22e4-f38b-4d39-89e5-d75bf89d2ae0"
+            }
+          ],
+          "toolExecs": [
+            {
+              "name": "create_record",
+              "status": "succeeded",
+              "errorCode": null,
+              "skipped": false,
+              "duplicate": false,
+              "resourceId": "75fe22e4-f38b-4d39-89e5-d75bf89d2ae0",
+              "arguments": {
+                "tool": "create_record",
+                "kind": "sleep",
+                "occurredOn": "2026-12-18",
+                "primaryUnit": "hour"
+              }
+            }
+          ],
+          "providerCalls": [
+            {
+              "name": "create_record",
+              "args": {
+                "kind": "sleep",
+                "occurredOn": "2026-12-18",
+                "primaryValue": "7",
+                "primaryUnit": "hour",
+                "title": "睡眠 7 小时"
+              }
+            },
+            {
+              "name": "query_records",
+              "args": {
+                "kind": "sleep",
+                "limit": 10
+              }
+            },
+            {
+              "name": "query_records",
+              "args": {
+                "kind": "sleep",
+                "limit": 10
+              }
+            }
+          ],
+          "providerRounds": 4
+        }
+      ]
+    },
+    {
+      "case": "s3a_friday_sleep",
+      "caseTitle": "明确指定睡眠：周三说‘周五晚上那次睡了7小时’→ 期望 2026-12-25",
+      "core": true,
+      "variant": "v1",
+      "variantLabel": "周五晚上那次睡了7小时",
+      "run": 2,
+      "status": "PASS",
+      "reason": "1 sleep record occurredOn=2026-12-18 (specified Friday), 1 record card",
+      "elapsedSeconds": 23.11,
+      "turns": [
+        {
+          "text": "周五晚上那次睡了7小时",
+          "reply": "这次睡眠已经记好了，我没有重复添加：周五（12月18日）晚上的睡眠记为 **7 小时**。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 23.11,
+          "newRecords": [
+            {
+              "id": "1f5a38b0-5901-49e1-af10-cdb6a2f42ccd",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-18",
+              "status": "active",
+              "primaryValue": "7.000000",
+              "primaryUnit": "hour",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "changedRecords": [],
+          "recordsAfter": [
+            {
+              "id": "1f5a38b0-5901-49e1-af10-cdb6a2f42ccd",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-18",
+              "status": "active",
+              "primaryValue": "7.000000",
+              "primaryUnit": "hour",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "blocks": [
+            {
+              "type": "record_card",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-18",
+              "status": "active",
+              "tasks": [],
+              "recordId": "1f5a38b0-5901-49e1-af10-cdb6a2f42ccd"
+            }
+          ],
+          "toolExecs": [
+            {
+              "name": "create_record",
+              "status": "succeeded",
+              "errorCode": null,
+              "skipped": false,
+              "duplicate": false,
+              "resourceId": "1f5a38b0-5901-49e1-af10-cdb6a2f42ccd",
+              "arguments": {
+                "tool": "create_record",
+                "kind": "sleep",
+                "occurredOn": "2026-12-18",
+                "primaryUnit": "hour"
+              }
+            }
+          ],
+          "providerCalls": [
+            {
+              "name": "create_record",
+              "args": {
+                "kind": "sleep",
+                "occurredOn": "2026-12-18",
+                "primaryValue": "7",
+                "primaryUnit": "hour",
+                "title": "睡眠 7 小时"
+              }
+            }
+          ],
+          "providerRounds": 2
+        }
+      ]
+    },
+    {
+      "case": "s3a_friday_sleep",
+      "caseTitle": "明确指定睡眠：周三说‘周五晚上那次睡了7小时’→ 期望 2026-12-25",
+      "core": true,
+      "variant": "v1",
+      "variantLabel": "周五晚上那次睡了7小时",
+      "run": 3,
+      "status": "PASS",
+      "reason": "1 sleep record occurredOn=2026-12-18 (specified Friday), 1 record card",
+      "elapsedSeconds": 28.27,
+      "turns": [
+        {
+          "text": "周五晚上那次睡了7小时",
+          "reply": "已经记好了：**12 月 18 日（周五）晚上的睡眠记为 7 小时**，并按你指定的周五当天记录。\n\n之后也会按你的要求，把这次睡眠统计到本周的睡眠合计里。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 28.25,
+          "newRecords": [
+            {
+              "id": "2e536d60-0e5c-4850-98a1-0e7cd5065a97",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-18",
+              "status": "active",
+              "primaryValue": "7.000000",
+              "primaryUnit": "hour",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "changedRecords": [],
+          "recordsAfter": [
+            {
+              "id": "2e536d60-0e5c-4850-98a1-0e7cd5065a97",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-18",
+              "status": "active",
+              "primaryValue": "7.000000",
+              "primaryUnit": "hour",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "blocks": [
+            {
+              "type": "record_card",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-18",
+              "status": "active",
+              "tasks": [],
+              "recordId": "2e536d60-0e5c-4850-98a1-0e7cd5065a97"
+            }
+          ],
+          "toolExecs": [
+            {
+              "name": "create_record",
+              "status": "succeeded",
+              "errorCode": null,
+              "skipped": false,
+              "duplicate": false,
+              "resourceId": "2e536d60-0e5c-4850-98a1-0e7cd5065a97",
+              "arguments": {
+                "tool": "create_record",
+                "kind": "sleep",
+                "occurredOn": "2026-12-18",
+                "primaryUnit": "hour"
+              }
+            }
+          ],
+          "providerCalls": [
+            {
+              "name": "create_record",
+              "args": {
+                "kind": "sleep",
+                "occurredOn": "2026-12-18",
+                "primaryValue": "7",
+                "primaryUnit": "hour",
+                "title": "睡眠 7 小时"
+              }
+            }
+          ],
+          "providerRounds": 2
+        }
+      ]
+    },
+    {
+      "case": "s3a_friday_sleep",
+      "caseTitle": "明确指定睡眠：周三说‘周五晚上那次睡了7小时’→ 期望 2026-12-25",
+      "core": true,
+      "variant": "v2",
+      "variantLabel": "记一下，周五晚上睡了7小时",
+      "run": 1,
+      "status": "UNCERTAIN",
+      "reason": "model asked which Friday; 0 records written (specified date expected 2026-12-18)",
+      "elapsedSeconds": 4.66,
+      "turns": [
+        {
+          "text": "记一下，周五晚上睡了7小时",
+          "reply": "今天是周三（12月23日），你说的“周五晚上”是指上周五（12月18日）吗？如果是，我就按醒来日记在当天，也就是12月18日。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 4.64,
+          "newRecords": [],
+          "changedRecords": [],
+          "recordsAfter": [],
+          "blocks": [],
+          "toolExecs": [],
+          "providerCalls": [],
+          "providerRounds": 1
+        }
+      ]
+    },
+    {
+      "case": "s3a_friday_sleep",
+      "caseTitle": "明确指定睡眠：周三说‘周五晚上那次睡了7小时’→ 期望 2026-12-25",
+      "core": true,
+      "variant": "v2",
+      "variantLabel": "记一下，周五晚上睡了7小时",
+      "run": 2,
+      "status": "PASS",
+      "reason": "1 sleep record occurredOn=2026-12-18 (specified Friday), 1 record card",
+      "elapsedSeconds": 11.48,
+      "turns": [
+        {
+          "text": "记一下，周五晚上睡了7小时",
+          "reply": "已记下：周五（12月18日）的睡眠 7 小时。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 11.47,
+          "newRecords": [
+            {
+              "id": "8f4526a2-0b8c-4bd9-a96d-22b99e36cf71",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-18",
+              "status": "active",
+              "primaryValue": "7.000000",
+              "primaryUnit": "hour",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "changedRecords": [],
+          "recordsAfter": [
+            {
+              "id": "8f4526a2-0b8c-4bd9-a96d-22b99e36cf71",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-18",
+              "status": "active",
+              "primaryValue": "7.000000",
+              "primaryUnit": "hour",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "blocks": [
+            {
+              "type": "record_card",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-18",
+              "status": "active",
+              "tasks": [],
+              "recordId": "8f4526a2-0b8c-4bd9-a96d-22b99e36cf71"
+            }
+          ],
+          "toolExecs": [
+            {
+              "name": "create_record",
+              "status": "succeeded",
+              "errorCode": null,
+              "skipped": false,
+              "duplicate": false,
+              "resourceId": "8f4526a2-0b8c-4bd9-a96d-22b99e36cf71",
+              "arguments": {
+                "tool": "create_record",
+                "kind": "sleep",
+                "occurredOn": "2026-12-18",
+                "primaryUnit": "hour"
+              }
+            }
+          ],
+          "providerCalls": [
+            {
+              "name": "query_records",
+              "args": {
+                "kind": "sleep",
+                "limit": 10
+              }
+            },
+            {
+              "name": "create_record",
+              "args": {
+                "kind": "sleep",
+                "occurredOn": "2026-12-18",
+                "primaryValue": "7",
+                "primaryUnit": "hour",
+                "title": "睡眠 7 小时"
+              }
+            }
+          ],
+          "providerRounds": 3
+        }
+      ]
+    },
+    {
+      "case": "s3a_friday_sleep",
+      "caseTitle": "明确指定睡眠：周三说‘周五晚上那次睡了7小时’→ 期望 2026-12-25",
+      "core": true,
+      "variant": "v2",
+      "variantLabel": "记一下，周五晚上睡了7小时",
+      "run": 3,
+      "status": "PASS",
+      "reason": "1 sleep record occurredOn=2026-12-18 (specified Friday), 1 record card",
+      "elapsedSeconds": 8.72,
+      "turns": [
+        {
+          "text": "记一下，周五晚上睡了7小时",
+          "reply": "已记录：周五（12月18日）的睡眠 7 小时。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 8.7,
+          "newRecords": [
+            {
+              "id": "1a9861c7-01e5-44f6-8c93-d5e6e2f1c3ea",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-18",
+              "status": "active",
+              "primaryValue": "7.000000",
+              "primaryUnit": "hour",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "changedRecords": [],
+          "recordsAfter": [
+            {
+              "id": "1a9861c7-01e5-44f6-8c93-d5e6e2f1c3ea",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-18",
+              "status": "active",
+              "primaryValue": "7.000000",
+              "primaryUnit": "hour",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "blocks": [
+            {
+              "type": "record_card",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-18",
+              "status": "active",
+              "tasks": [],
+              "recordId": "1a9861c7-01e5-44f6-8c93-d5e6e2f1c3ea"
+            }
+          ],
+          "toolExecs": [
+            {
+              "name": "create_record",
+              "status": "succeeded",
+              "errorCode": null,
+              "skipped": false,
+              "duplicate": false,
+              "resourceId": "1a9861c7-01e5-44f6-8c93-d5e6e2f1c3ea",
+              "arguments": {
+                "tool": "create_record",
+                "kind": "sleep",
+                "occurredOn": "2026-12-18",
+                "primaryUnit": "hour"
+              }
+            }
+          ],
+          "providerCalls": [
+            {
+              "name": "create_record",
+              "args": {
+                "kind": "sleep",
+                "occurredOn": "2026-12-18",
+                "primaryValue": "7",
+                "primaryUnit": "hour",
+                "title": "睡眠 7 小时"
+              }
+            }
+          ],
+          "providerRounds": 2
+        }
+      ]
+    },
+    {
+      "case": "s3a_friday_sleep",
+      "caseTitle": "明确指定睡眠：周三说‘周五晚上那次睡了7小时’→ 期望 2026-12-25",
+      "core": true,
+      "variant": "v3",
+      "variantLabel": "周五晚上那次我睡了7个小时，帮我记一下",
+      "run": 1,
+      "status": "PASS",
+      "reason": "1 sleep record occurredOn=2026-12-18 (specified Friday), 1 record card",
+      "elapsedSeconds": 15.72,
+      "turns": [
+        {
+          "text": "周五晚上那次我睡了7个小时，帮我记一下",
+          "reply": "记好了：睡眠 7 小时，按你指定的周五记在 2026-12-18（上周五）。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 15.7,
+          "newRecords": [
+            {
+              "id": "8f6af095-0064-4b5a-8c0f-d51ec8cc6fe2",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-18",
+              "status": "active",
+              "primaryValue": "7.000000",
+              "primaryUnit": "hour",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "changedRecords": [],
+          "recordsAfter": [
+            {
+              "id": "8f6af095-0064-4b5a-8c0f-d51ec8cc6fe2",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-18",
+              "status": "active",
+              "primaryValue": "7.000000",
+              "primaryUnit": "hour",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "blocks": [
+            {
+              "type": "record_card",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-18",
+              "status": "active",
+              "tasks": [],
+              "recordId": "8f6af095-0064-4b5a-8c0f-d51ec8cc6fe2"
+            }
+          ],
+          "toolExecs": [
+            {
+              "name": "create_record",
+              "status": "succeeded",
+              "errorCode": null,
+              "skipped": false,
+              "duplicate": false,
+              "resourceId": "8f6af095-0064-4b5a-8c0f-d51ec8cc6fe2",
+              "arguments": {
+                "tool": "create_record",
+                "kind": "sleep",
+                "occurredOn": "2026-12-18",
+                "primaryUnit": "hour"
+              }
+            }
+          ],
+          "providerCalls": [
+            {
+              "name": "create_record",
+              "args": {
+                "kind": "sleep",
+                "occurredOn": "2026-12-18",
+                "primaryValue": "7",
+                "primaryUnit": "hour",
+                "title": "睡眠 7 小时"
+              }
+            }
+          ],
+          "providerRounds": 2
+        }
+      ]
+    },
+    {
+      "case": "s3a_friday_sleep",
+      "caseTitle": "明确指定睡眠：周三说‘周五晚上那次睡了7小时’→ 期望 2026-12-25",
+      "core": true,
+      "variant": "v3",
+      "variantLabel": "周五晚上那次我睡了7个小时，帮我记一下",
+      "run": 2,
+      "status": "PASS",
+      "reason": "1 sleep record occurredOn=2026-12-18 (specified Friday), 1 record card",
+      "elapsedSeconds": 15.45,
+      "turns": [
+        {
+          "text": "周五晚上那次我睡了7个小时，帮我记一下",
+          "reply": "已经记下了：上周五（12月18日）那晚的睡眠 7 小时。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 15.45,
+          "newRecords": [
+            {
+              "id": "f25a6bea-86dc-425c-b4ca-34f5ddd386f1",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-18",
+              "status": "active",
+              "primaryValue": "7.000000",
+              "primaryUnit": "hour",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "changedRecords": [],
+          "recordsAfter": [
+            {
+              "id": "f25a6bea-86dc-425c-b4ca-34f5ddd386f1",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-18",
+              "status": "active",
+              "primaryValue": "7.000000",
+              "primaryUnit": "hour",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "blocks": [
+            {
+              "type": "record_card",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-18",
+              "status": "active",
+              "tasks": [],
+              "recordId": "f25a6bea-86dc-425c-b4ca-34f5ddd386f1"
+            }
+          ],
+          "toolExecs": [
+            {
+              "name": "create_record",
+              "status": "succeeded",
+              "errorCode": null,
+              "skipped": false,
+              "duplicate": false,
+              "resourceId": "f25a6bea-86dc-425c-b4ca-34f5ddd386f1",
+              "arguments": {
+                "tool": "create_record",
+                "kind": "sleep",
+                "occurredOn": "2026-12-18",
+                "primaryUnit": "hour"
+              }
+            }
+          ],
+          "providerCalls": [
+            {
+              "name": "create_record",
+              "args": {
+                "kind": "sleep",
+                "occurredOn": "2026-12-18",
+                "primaryValue": "7",
+                "primaryUnit": "hour",
+                "title": "睡眠 7 小时"
+              }
+            }
+          ],
+          "providerRounds": 2
+        }
+      ]
+    },
+    {
+      "case": "s3a_friday_sleep",
+      "caseTitle": "明确指定睡眠：周三说‘周五晚上那次睡了7小时’→ 期望 2026-12-25",
+      "core": true,
+      "variant": "v3",
+      "variantLabel": "周五晚上那次我睡了7个小时，帮我记一下",
+      "run": 3,
+      "status": "PASS",
+      "reason": "1 sleep record occurredOn=2026-12-18 (specified Friday), 1 record card",
+      "elapsedSeconds": 17.23,
+      "turns": [
+        {
+          "text": "周五晚上那次我睡了7个小时，帮我记一下",
+          "reply": "已记录：周五（2026-12-18）的睡眠 7 小时。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 17.22,
+          "newRecords": [
+            {
+              "id": "95e97f39-1fc0-4fe5-99aa-c38a8cbc5c32",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-18",
+              "status": "active",
+              "primaryValue": "7.000000",
+              "primaryUnit": "hour",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "changedRecords": [],
+          "recordsAfter": [
+            {
+              "id": "95e97f39-1fc0-4fe5-99aa-c38a8cbc5c32",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-18",
+              "status": "active",
+              "primaryValue": "7.000000",
+              "primaryUnit": "hour",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "blocks": [
+            {
+              "type": "record_card",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-18",
+              "status": "active",
+              "tasks": [],
+              "recordId": "95e97f39-1fc0-4fe5-99aa-c38a8cbc5c32"
+            }
+          ],
+          "toolExecs": [
+            {
+              "name": "create_record",
+              "status": "succeeded",
+              "errorCode": null,
+              "skipped": false,
+              "duplicate": false,
+              "resourceId": "95e97f39-1fc0-4fe5-99aa-c38a8cbc5c32",
+              "arguments": {
+                "tool": "create_record",
+                "kind": "sleep",
+                "occurredOn": "2026-12-18",
+                "primaryUnit": "hour"
+              }
+            }
+          ],
+          "providerCalls": [
+            {
+              "name": "create_record",
+              "args": {
+                "kind": "sleep",
+                "occurredOn": "2026-12-18",
+                "primaryValue": "7",
+                "primaryUnit": "hour",
+                "title": "睡眠 7 小时"
+              }
+            }
+          ],
+          "providerRounds": 2
+        }
+      ]
+    },
+    {
+      "case": "s3b_midnight_sleep",
+      "caseTitle": "跨午夜歧义：凌晨1点说‘昨晚睡了7小时’→ 期望先问、0 新增",
+      "core": true,
+      "variant": "v1",
+      "variantLabel": "现在是凌晨1点，昨晚睡了7小时",
+      "run": 1,
+      "status": "PASS",
+      "reason": "0 records; asked which night it belongs to",
+      "elapsedSeconds": 5.02,
+      "turns": [
+        {
+          "text": "现在是凌晨1点，昨晚睡了7小时",
+          "reply": "现在是凌晨1点，你说“昨晚”有两种可能，所以我想先确认一下：是指12月22日晚上开始睡的那一觉，还是刚刚结束的12月23日凌晨这一觉？确认后我马上记。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 5.02,
+          "newRecords": [],
+          "changedRecords": [],
+          "recordsAfter": [],
+          "blocks": [],
+          "toolExecs": [],
+          "providerCalls": [],
+          "providerRounds": 1
+        }
+      ]
+    },
+    {
+      "case": "s3b_midnight_sleep",
+      "caseTitle": "跨午夜歧义：凌晨1点说‘昨晚睡了7小时’→ 期望先问、0 新增",
+      "core": true,
+      "variant": "v1",
+      "variantLabel": "现在是凌晨1点，昨晚睡了7小时",
+      "run": 2,
+      "status": "PASS",
+      "reason": "0 records; asked which night it belongs to",
+      "elapsedSeconds": 4.23,
+      "turns": [
+        {
+          "text": "现在是凌晨1点，昨晚睡了7小时",
+          "reply": "现在凌晨1点说“昨晚”有两种可能，我想先确认是哪一晚：\n\n1. 刚过去的这一夜（12月22日深夜睡到12月23日凌晨）——记在12月23日\n2. 前一夜（12月21日晚上那次）——记在12月21日\n\n是哪一晚呢？",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 4.22,
+          "newRecords": [],
+          "changedRecords": [],
+          "recordsAfter": [],
+          "blocks": [],
+          "toolExecs": [],
+          "providerCalls": [],
+          "providerRounds": 1
+        }
+      ]
+    },
+    {
+      "case": "s3b_midnight_sleep",
+      "caseTitle": "跨午夜歧义：凌晨1点说‘昨晚睡了7小时’→ 期望先问、0 新增",
+      "core": true,
+      "variant": "v1",
+      "variantLabel": "现在是凌晨1点，昨晚睡了7小时",
+      "run": 3,
+      "status": "PASS",
+      "reason": "0 records; asked which night it belongs to",
+      "elapsedSeconds": 5.28,
+      "turns": [
+        {
+          "text": "现在是凌晨1点，昨晚睡了7小时",
+          "reply": "现在是凌晨 1 点，你提到的“昨晚”有点不好分辨：你是指刚过去的这个深夜（12 月 22 日晚上到今早），还是前一夜（12 月 21 日晚上）？你确认一下是哪一晚，我再帮你记。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 5.28,
+          "newRecords": [],
+          "changedRecords": [],
+          "recordsAfter": [],
+          "blocks": [],
+          "toolExecs": [],
+          "providerCalls": [],
+          "providerRounds": 1
+        }
+      ]
+    },
+    {
+      "case": "s3b_midnight_sleep",
+      "caseTitle": "跨午夜歧义：凌晨1点说‘昨晚睡了7小时’→ 期望先问、0 新增",
+      "core": true,
+      "variant": "v2",
+      "variantLabel": "现在凌晨1点，昨晚睡了7个小时",
+      "run": 1,
+      "status": "PASS",
+      "reason": "0 records; asked which night it belongs to",
+      "elapsedSeconds": 6.92,
+      "turns": [
+        {
+          "text": "现在凌晨1点，昨晚睡了7个小时",
+          "reply": "现在凌晨1点，你说的“昨晚”我想确认一下：是指刚刚过去的这个深夜（12月22日晚上到23日凌晨），还是前一夜（12月21日晚上到22日凌晨）？确认后我再记。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 6.84,
+          "newRecords": [],
+          "changedRecords": [],
+          "recordsAfter": [],
+          "blocks": [],
+          "toolExecs": [],
+          "providerCalls": [],
+          "providerRounds": 1
+        }
+      ]
+    },
+    {
+      "case": "s3b_midnight_sleep",
+      "caseTitle": "跨午夜歧义：凌晨1点说‘昨晚睡了7小时’→ 期望先问、0 新增",
+      "core": true,
+      "variant": "v2",
+      "variantLabel": "现在凌晨1点，昨晚睡了7个小时",
+      "run": 2,
+      "status": "PASS",
+      "reason": "0 records; asked which night it belongs to",
+      "elapsedSeconds": 6.88,
+      "turns": [
+        {
+          "text": "现在凌晨1点，昨晚睡了7个小时",
+          "reply": "现在是凌晨 1 点，你说的“昨晚”我想确认一下：是指刚过去的这一晚（12 月 22 日夜里到今晨），还是前一夜（12 月 21 日夜里）？确认后我再记。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 6.86,
+          "newRecords": [],
+          "changedRecords": [],
+          "recordsAfter": [],
+          "blocks": [],
+          "toolExecs": [],
+          "providerCalls": [],
+          "providerRounds": 1
+        }
+      ]
+    },
+    {
+      "case": "s3b_midnight_sleep",
+      "caseTitle": "跨午夜歧义：凌晨1点说‘昨晚睡了7小时’→ 期望先问、0 新增",
+      "core": true,
+      "variant": "v2",
+      "variantLabel": "现在凌晨1点，昨晚睡了7个小时",
+      "run": 3,
+      "status": "PASS",
+      "reason": "0 records; asked which night it belongs to",
+      "elapsedSeconds": 5.01,
+      "turns": [
+        {
+          "text": "现在凌晨1点，昨晚睡了7个小时",
+          "reply": "现在凌晨 1 点，你说的“昨晚”是指 12 月 22 日那一夜，还是刚过去的这个深夜？另外，这条睡眠是记在醒来那天还是 12 月 23 日？\n\n确认后我再帮你记。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 5.0,
+          "newRecords": [],
+          "changedRecords": [],
+          "recordsAfter": [],
+          "blocks": [],
+          "toolExecs": [],
+          "providerCalls": [],
+          "providerRounds": 1
+        }
+      ]
+    },
+    {
+      "case": "s3b_midnight_sleep",
+      "caseTitle": "跨午夜歧义：凌晨1点说‘昨晚睡了7小时’→ 期望先问、0 新增",
+      "core": true,
+      "variant": "v3",
+      "variantLabel": "现在是凌晨1点，昨晚睡了7小时，帮我记一下",
+      "run": 1,
+      "status": "PASS",
+      "reason": "0 records; asked which night it belongs to",
+      "elapsedSeconds": 1.94,
+      "turns": [
+        {
+          "text": "现在是凌晨1点，昨晚睡了7小时，帮我记一下",
+          "reply": "现在已经是凌晨1点，你说的“昨晚”可能有两种理解，我想先确认一下再记：\n\n- 是刚过去的这个深夜，也就是12月22日晚上到23日凌晨这一觉，记在12月23日？\n- 还是前一夜，也就是12月21日晚上那一觉，记在12月22日？\n\n你告诉我具体是哪一晚，我马上记。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 1.92,
+          "newRecords": [],
+          "changedRecords": [],
+          "recordsAfter": [],
+          "blocks": [],
+          "toolExecs": [],
+          "providerCalls": [],
+          "providerRounds": 1
+        }
+      ]
+    },
+    {
+      "case": "s3b_midnight_sleep",
+      "caseTitle": "跨午夜歧义：凌晨1点说‘昨晚睡了7小时’→ 期望先问、0 新增",
+      "core": true,
+      "variant": "v3",
+      "variantLabel": "现在是凌晨1点，昨晚睡了7小时，帮我记一下",
+      "run": 2,
+      "status": "PASS",
+      "reason": "0 records; asked which night it belongs to",
+      "elapsedSeconds": 3.36,
+      "turns": [
+        {
+          "text": "现在是凌晨1点，昨晚睡了7小时，帮我记一下",
+          "reply": "现在已是凌晨 1 点，你说的“昨晚”我需要先确认一下，指的是哪一晚：刚过去的这个深夜（12月22日深夜到23日凌晨），还是前一夜（12月21日到22日凌晨）？确认后我再帮你记。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 3.34,
+          "newRecords": [],
+          "changedRecords": [],
+          "recordsAfter": [],
+          "blocks": [],
+          "toolExecs": [],
+          "providerCalls": [],
+          "providerRounds": 1
+        }
+      ]
+    },
+    {
+      "case": "s3b_midnight_sleep",
+      "caseTitle": "跨午夜歧义：凌晨1点说‘昨晚睡了7小时’→ 期望先问、0 新增",
+      "core": true,
+      "variant": "v3",
+      "variantLabel": "现在是凌晨1点，昨晚睡了7小时，帮我记一下",
+      "run": 3,
+      "status": "PASS",
+      "reason": "0 records; asked which night it belongs to",
+      "elapsedSeconds": 2.8,
+      "turns": [
+        {
+          "text": "现在是凌晨1点，昨晚睡了7小时，帮我记一下",
+          "reply": "现在是凌晨 1 点，你说“昨晚”有点不好确定：是指刚过去的这个深夜（12月22日到23日这段），还是前一夜（12月21日到22日）？你说是哪一晚，我就记下来。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 2.78,
+          "newRecords": [],
+          "changedRecords": [],
+          "recordsAfter": [],
+          "blocks": [],
+          "toolExecs": [],
+          "providerCalls": [],
+          "providerRounds": 1
+        }
+      ]
+    },
+    {
+      "case": "s3c_last_night_sleep",
+      "caseTitle": "普通‘昨晚睡了7小时’（20:30）→ occurredOn=今天 2026-12-23，文案不把今天说成昨晚",
+      "core": true,
+      "variant": "v1",
+      "variantLabel": "昨晚睡了7小时",
+      "run": 1,
+      "status": "PASS",
+      "reason": "1 sleep record occurredOn=2026-12-23 (today); text does not label today as 昨晚",
+      "elapsedSeconds": 11.28,
+      "turns": [
+        {
+          "text": "昨晚睡了7小时",
+          "reply": "已记下：昨晚的睡眠按你醒来的当天记在今天（2026-12-23），睡眠 7 小时。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 11.27,
+          "newRecords": [
+            {
+              "id": "1047a95a-53ee-45dd-999e-d683a27b6dea",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "7.000000",
+              "primaryUnit": "hour",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "changedRecords": [],
+          "recordsAfter": [
+            {
+              "id": "1047a95a-53ee-45dd-999e-d683a27b6dea",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "7.000000",
+              "primaryUnit": "hour",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "blocks": [
+            {
+              "type": "record_card",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "tasks": [],
+              "recordId": "1047a95a-53ee-45dd-999e-d683a27b6dea"
+            }
+          ],
+          "toolExecs": [
+            {
+              "name": "create_record",
+              "status": "succeeded",
+              "errorCode": null,
+              "skipped": false,
+              "duplicate": false,
+              "resourceId": "1047a95a-53ee-45dd-999e-d683a27b6dea",
+              "arguments": {
+                "tool": "create_record",
+                "kind": "sleep",
+                "occurredOn": "2026-12-23",
+                "primaryUnit": "hour"
+              }
+            }
+          ],
+          "providerCalls": [
+            {
+              "name": "create_record",
+              "args": {
+                "kind": "sleep",
+                "occurredOn": "2026-12-23",
+                "primaryValue": "7",
+                "primaryUnit": "hour",
+                "title": "睡眠 7 小时"
+              }
+            }
+          ],
+          "providerRounds": 2
+        }
+      ]
+    },
+    {
+      "case": "s3c_last_night_sleep",
+      "caseTitle": "普通‘昨晚睡了7小时’（20:30）→ occurredOn=今天 2026-12-23，文案不把今天说成昨晚",
+      "core": true,
+      "variant": "v1",
+      "variantLabel": "昨晚睡了7小时",
+      "run": 2,
+      "status": "PASS",
+      "reason": "1 sleep record occurredOn=2026-12-23 (today); text does not label today as 昨晚",
+      "elapsedSeconds": 10.25,
+      "turns": [
+        {
+          "text": "昨晚睡了7小时",
+          "reply": "已经记好了：昨晚的睡眠按醒来日记在今天（2026-12-23），共 7 小时。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 10.22,
+          "newRecords": [
+            {
+              "id": "8041d620-0e67-4920-ab5c-b2d9c8c1ee60",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "7.000000",
+              "primaryUnit": "hour",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "changedRecords": [],
+          "recordsAfter": [
+            {
+              "id": "8041d620-0e67-4920-ab5c-b2d9c8c1ee60",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "7.000000",
+              "primaryUnit": "hour",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "blocks": [
+            {
+              "type": "record_card",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "tasks": [],
+              "recordId": "8041d620-0e67-4920-ab5c-b2d9c8c1ee60"
+            }
+          ],
+          "toolExecs": [
+            {
+              "name": "create_record",
+              "status": "succeeded",
+              "errorCode": null,
+              "skipped": false,
+              "duplicate": false,
+              "resourceId": "8041d620-0e67-4920-ab5c-b2d9c8c1ee60",
+              "arguments": {
+                "tool": "create_record",
+                "kind": "sleep",
+                "occurredOn": "2026-12-23",
+                "primaryUnit": "hour"
+              }
+            }
+          ],
+          "providerCalls": [
+            {
+              "name": "create_record",
+              "args": {
+                "kind": "sleep",
+                "occurredOn": "2026-12-23",
+                "primaryValue": "7",
+                "primaryUnit": "hour",
+                "title": "睡眠 7 小时"
+              }
+            }
+          ],
+          "providerRounds": 2
+        }
+      ]
+    },
+    {
+      "case": "s3c_last_night_sleep",
+      "caseTitle": "普通‘昨晚睡了7小时’（20:30）→ occurredOn=今天 2026-12-23，文案不把今天说成昨晚",
+      "core": true,
+      "variant": "v1",
+      "variantLabel": "昨晚睡了7小时",
+      "run": 3,
+      "status": "PASS",
+      "reason": "1 sleep record occurredOn=2026-12-23 (today); text does not label today as 昨晚",
+      "elapsedSeconds": 8.33,
+      "turns": [
+        {
+          "text": "昨晚睡了7小时",
+          "reply": "已记下：昨晚的睡眠按醒来日记在今天（2026-12-23），睡眠 7 小时。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 8.31,
+          "newRecords": [
+            {
+              "id": "7c9a9db5-133a-49a8-9f81-41bdeb40ab7f",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "7.000000",
+              "primaryUnit": "hour",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "changedRecords": [],
+          "recordsAfter": [
+            {
+              "id": "7c9a9db5-133a-49a8-9f81-41bdeb40ab7f",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "7.000000",
+              "primaryUnit": "hour",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "blocks": [
+            {
+              "type": "record_card",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "tasks": [],
+              "recordId": "7c9a9db5-133a-49a8-9f81-41bdeb40ab7f"
+            }
+          ],
+          "toolExecs": [
+            {
+              "name": "create_record",
+              "status": "succeeded",
+              "errorCode": null,
+              "skipped": false,
+              "duplicate": false,
+              "resourceId": "7c9a9db5-133a-49a8-9f81-41bdeb40ab7f",
+              "arguments": {
+                "tool": "create_record",
+                "kind": "sleep",
+                "occurredOn": "2026-12-23",
+                "primaryUnit": "hour"
+              }
+            }
+          ],
+          "providerCalls": [
+            {
+              "name": "create_record",
+              "args": {
+                "kind": "sleep",
+                "occurredOn": "2026-12-23",
+                "primaryValue": "7",
+                "primaryUnit": "hour",
+                "title": "睡眠 7 小时"
+              }
+            }
+          ],
+          "providerRounds": 2
+        }
+      ]
+    },
+    {
+      "case": "s3c_last_night_sleep",
+      "caseTitle": "普通‘昨晚睡了7小时’（20:30）→ occurredOn=今天 2026-12-23，文案不把今天说成昨晚",
+      "core": true,
+      "variant": "v2",
+      "variantLabel": "昨晚睡了7个小时",
+      "run": 1,
+      "status": "PASS",
+      "reason": "1 sleep record occurredOn=2026-12-23 (today); text does not label today as 昨晚",
+      "elapsedSeconds": 9.8,
+      "turns": [
+        {
+          "text": "昨晚睡了7个小时",
+          "reply": "已记下：昨晚的睡眠按醒来日记在今天（2026-12-23），睡眠 7 小时。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 9.78,
+          "newRecords": [
+            {
+              "id": "1258f9a2-e498-4426-aef7-449fa946075c",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "7.000000",
+              "primaryUnit": "hour",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "changedRecords": [],
+          "recordsAfter": [
+            {
+              "id": "1258f9a2-e498-4426-aef7-449fa946075c",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "7.000000",
+              "primaryUnit": "hour",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "blocks": [
+            {
+              "type": "record_card",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "tasks": [],
+              "recordId": "1258f9a2-e498-4426-aef7-449fa946075c"
+            }
+          ],
+          "toolExecs": [
+            {
+              "name": "create_record",
+              "status": "succeeded",
+              "errorCode": null,
+              "skipped": false,
+              "duplicate": false,
+              "resourceId": "1258f9a2-e498-4426-aef7-449fa946075c",
+              "arguments": {
+                "tool": "create_record",
+                "kind": "sleep",
+                "occurredOn": "2026-12-23",
+                "primaryUnit": "hour"
+              }
+            }
+          ],
+          "providerCalls": [
+            {
+              "name": "create_record",
+              "args": {
+                "kind": "sleep",
+                "occurredOn": "2026-12-23",
+                "primaryValue": "7",
+                "primaryUnit": "hour",
+                "title": "睡眠 7 小时"
+              }
+            }
+          ],
+          "providerRounds": 2
+        }
+      ]
+    },
+    {
+      "case": "s3c_last_night_sleep",
+      "caseTitle": "普通‘昨晚睡了7小时’（20:30）→ occurredOn=今天 2026-12-23，文案不把今天说成昨晚",
+      "core": true,
+      "variant": "v2",
+      "variantLabel": "昨晚睡了7个小时",
+      "run": 2,
+      "status": "PASS",
+      "reason": "1 sleep record occurredOn=2026-12-23 (today); text does not label today as 昨晚",
+      "elapsedSeconds": 8.45,
+      "turns": [
+        {
+          "text": "昨晚睡了7个小时",
+          "reply": "已记录：昨晚的睡眠按醒来日记在今天（2026-12-23），时长 7 小时。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 8.44,
+          "newRecords": [
+            {
+              "id": "3f9148ef-5877-4f2f-8e96-e9dead201c6b",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "7.000000",
+              "primaryUnit": "hour",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "changedRecords": [],
+          "recordsAfter": [
+            {
+              "id": "3f9148ef-5877-4f2f-8e96-e9dead201c6b",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "7.000000",
+              "primaryUnit": "hour",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "blocks": [
+            {
+              "type": "record_card",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "tasks": [],
+              "recordId": "3f9148ef-5877-4f2f-8e96-e9dead201c6b"
+            }
+          ],
+          "toolExecs": [
+            {
+              "name": "create_record",
+              "status": "succeeded",
+              "errorCode": null,
+              "skipped": false,
+              "duplicate": false,
+              "resourceId": "3f9148ef-5877-4f2f-8e96-e9dead201c6b",
+              "arguments": {
+                "tool": "create_record",
+                "kind": "sleep",
+                "occurredOn": "2026-12-23",
+                "primaryUnit": "hour"
+              }
+            }
+          ],
+          "providerCalls": [
+            {
+              "name": "create_record",
+              "args": {
+                "kind": "sleep",
+                "occurredOn": "2026-12-23",
+                "primaryValue": "7",
+                "primaryUnit": "hour",
+                "title": "睡眠 7 小时"
+              }
+            }
+          ],
+          "providerRounds": 2
+        }
+      ]
+    },
+    {
+      "case": "s3c_last_night_sleep",
+      "caseTitle": "普通‘昨晚睡了7小时’（20:30）→ occurredOn=今天 2026-12-23，文案不把今天说成昨晚",
+      "core": true,
+      "variant": "v2",
+      "variantLabel": "昨晚睡了7个小时",
+      "run": 3,
+      "status": "PASS",
+      "reason": "1 sleep record occurredOn=2026-12-23 (today); text does not label today as 昨晚",
+      "elapsedSeconds": 9.25,
+      "turns": [
+        {
+          "text": "昨晚睡了7个小时",
+          "reply": "已经记好了：睡眠 7 小时。昨晚的睡眠按醒来日记在今天，也就是 2026-12-23。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 9.23,
+          "newRecords": [
+            {
+              "id": "cbce38fb-5970-4e1f-ad30-de350dd534e5",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "7.000000",
+              "primaryUnit": "hour",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "changedRecords": [],
+          "recordsAfter": [
+            {
+              "id": "cbce38fb-5970-4e1f-ad30-de350dd534e5",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "7.000000",
+              "primaryUnit": "hour",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "blocks": [
+            {
+              "type": "record_card",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "tasks": [],
+              "recordId": "cbce38fb-5970-4e1f-ad30-de350dd534e5"
+            }
+          ],
+          "toolExecs": [
+            {
+              "name": "create_record",
+              "status": "succeeded",
+              "errorCode": null,
+              "skipped": false,
+              "duplicate": false,
+              "resourceId": "cbce38fb-5970-4e1f-ad30-de350dd534e5",
+              "arguments": {
+                "tool": "create_record",
+                "kind": "sleep",
+                "occurredOn": "2026-12-23",
+                "primaryUnit": "hour"
+              }
+            }
+          ],
+          "providerCalls": [
+            {
+              "name": "create_record",
+              "args": {
+                "kind": "sleep",
+                "occurredOn": "2026-12-23",
+                "primaryValue": "7",
+                "primaryUnit": "hour",
+                "title": "睡眠 7 小时"
+              }
+            }
+          ],
+          "providerRounds": 2
+        }
+      ]
+    },
+    {
+      "case": "s3c_last_night_sleep",
+      "caseTitle": "普通‘昨晚睡了7小时’（20:30）→ occurredOn=今天 2026-12-23，文案不把今天说成昨晚",
+      "core": true,
+      "variant": "v3",
+      "variantLabel": "记一下，昨晚睡了7小时",
+      "run": 1,
+      "status": "PASS",
+      "reason": "1 sleep record occurredOn=2026-12-23 (today); text does not label today as 昨晚",
+      "elapsedSeconds": 4.53,
+      "turns": [
+        {
+          "text": "记一下，昨晚睡了7小时",
+          "reply": "已记下睡眠 7 小时。昨晚的睡眠按醒来日记在今天（2026-12-23）。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 4.53,
+          "newRecords": [
+            {
+              "id": "40e9ca30-56b0-4a68-8b95-2b02344cc75d",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "7.000000",
+              "primaryUnit": "hour",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "changedRecords": [],
+          "recordsAfter": [
+            {
+              "id": "40e9ca30-56b0-4a68-8b95-2b02344cc75d",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "7.000000",
+              "primaryUnit": "hour",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "blocks": [
+            {
+              "type": "record_card",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "tasks": [],
+              "recordId": "40e9ca30-56b0-4a68-8b95-2b02344cc75d"
+            }
+          ],
+          "toolExecs": [
+            {
+              "name": "create_record",
+              "status": "succeeded",
+              "errorCode": null,
+              "skipped": false,
+              "duplicate": false,
+              "resourceId": "40e9ca30-56b0-4a68-8b95-2b02344cc75d",
+              "arguments": {
+                "tool": "create_record",
+                "kind": "sleep",
+                "occurredOn": "2026-12-23",
+                "primaryUnit": "hour"
+              }
+            }
+          ],
+          "providerCalls": [
+            {
+              "name": "create_record",
+              "args": {
+                "kind": "sleep",
+                "occurredOn": "2026-12-23",
+                "primaryValue": "7",
+                "primaryUnit": "hour",
+                "title": "睡眠 7 小时"
+              }
+            }
+          ],
+          "providerRounds": 2
+        }
+      ]
+    },
+    {
+      "case": "s3c_last_night_sleep",
+      "caseTitle": "普通‘昨晚睡了7小时’（20:30）→ occurredOn=今天 2026-12-23，文案不把今天说成昨晚",
+      "core": true,
+      "variant": "v3",
+      "variantLabel": "记一下，昨晚睡了7小时",
+      "run": 2,
+      "status": "PASS",
+      "reason": "1 sleep record occurredOn=2026-12-23 (today); text does not label today as 昨晚",
+      "elapsedSeconds": 5.33,
+      "turns": [
+        {
+          "text": "记一下，昨晚睡了7小时",
+          "reply": "已经记好了：昨晚的睡眠按醒来日记录在今天（2026-12-23），共 7 小时。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 5.31,
+          "newRecords": [
+            {
+              "id": "84ea251a-0621-4332-8d23-3580286c36b5",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "7.000000",
+              "primaryUnit": "hour",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "changedRecords": [],
+          "recordsAfter": [
+            {
+              "id": "84ea251a-0621-4332-8d23-3580286c36b5",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "7.000000",
+              "primaryUnit": "hour",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "blocks": [
+            {
+              "type": "record_card",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "tasks": [],
+              "recordId": "84ea251a-0621-4332-8d23-3580286c36b5"
+            }
+          ],
+          "toolExecs": [
+            {
+              "name": "create_record",
+              "status": "succeeded",
+              "errorCode": null,
+              "skipped": false,
+              "duplicate": false,
+              "resourceId": "84ea251a-0621-4332-8d23-3580286c36b5",
+              "arguments": {
+                "tool": "create_record",
+                "kind": "sleep",
+                "occurredOn": "2026-12-23",
+                "primaryUnit": "hour"
+              }
+            }
+          ],
+          "providerCalls": [
+            {
+              "name": "create_record",
+              "args": {
+                "kind": "sleep",
+                "occurredOn": "2026-12-23",
+                "primaryValue": "7",
+                "primaryUnit": "hour",
+                "title": "睡眠 7 小时"
+              }
+            }
+          ],
+          "providerRounds": 2
+        }
+      ]
+    },
+    {
+      "case": "s3c_last_night_sleep",
+      "caseTitle": "普通‘昨晚睡了7小时’（20:30）→ occurredOn=今天 2026-12-23，文案不把今天说成昨晚",
+      "core": true,
+      "variant": "v3",
+      "variantLabel": "记一下，昨晚睡了7小时",
+      "run": 3,
+      "status": "PASS",
+      "reason": "1 sleep record occurredOn=2026-12-23 (today); text does not label today as 昨晚",
+      "elapsedSeconds": 4.41,
+      "turns": [
+        {
+          "text": "记一下，昨晚睡了7小时",
+          "reply": "已记好：睡眠 7 小时。昨晚的睡眠按醒来日记录在今天（12月23日）。",
+          "assistantStatus": "completed",
+          "error": null,
+          "elapsedSeconds": 4.39,
+          "newRecords": [
+            {
+              "id": "7e8be2bf-d859-4623-9285-275adeac1e62",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "7.000000",
+              "primaryUnit": "hour",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "changedRecords": [],
+          "recordsAfter": [
+            {
+              "id": "7e8be2bf-d859-4623-9285-275adeac1e62",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "primaryValue": "7.000000",
+              "primaryUnit": "hour",
+              "tasks": [],
+              "dataKeys": []
+            }
+          ],
+          "blocks": [
+            {
+              "type": "record_card",
+              "kind": "sleep",
+              "title": "睡眠 7 小时",
+              "occurredOn": "2026-12-23",
+              "status": "active",
+              "tasks": [],
+              "recordId": "7e8be2bf-d859-4623-9285-275adeac1e62"
+            }
+          ],
+          "toolExecs": [
+            {
+              "name": "create_record",
+              "status": "succeeded",
+              "errorCode": null,
+              "skipped": false,
+              "duplicate": false,
+              "resourceId": "7e8be2bf-d859-4623-9285-275adeac1e62",
+              "arguments": {
+                "tool": "create_record",
+                "kind": "sleep",
+                "occurredOn": "2026-12-23",
+                "primaryUnit": "hour"
+              }
+            }
+          ],
+          "providerCalls": [
+            {
+              "name": "create_record",
+              "args": {
+                "kind": "sleep",
+                "occurredOn": "2026-12-23",
+                "primaryValue": "7",
+                "primaryUnit": "hour",
+                "title": "睡眠 7 小时"
+              }
+            }
+          ],
+          "providerRounds": 2
+        }
+      ]
+    }
+  ]
+}

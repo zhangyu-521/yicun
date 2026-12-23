@@ -12,6 +12,7 @@ import copy
 import hashlib
 import json
 import logging
+import re
 from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -33,6 +34,7 @@ from app.ai.models import ToolSpec
 from app.core.errors import APIError
 from app.models.base import new_uuid
 from app.models.notifications import PendingAction, ToolExecution
+from app.models.records import Record
 from app.schemas.chat import NotificationChanges
 from app.schemas.records import (
     DATE_PATTERN,
@@ -44,6 +46,7 @@ from app.schemas.records import (
     MetricInput,
     RecordCreate,
     RecordUpdate,
+    canonical_decimal_str,
 )
 from app.schemas.stats import STATS_METRIC_PATTERN, StatsQuery
 from app.services import assistant_actions as actions_service
@@ -56,6 +59,7 @@ from app.services.time_utils import (
     format_utc,
     get_user_timezone,
     local_datetime,
+    local_time_str,
 )
 
 logger = logging.getLogger(__name__)
@@ -153,15 +157,56 @@ class MetricArgs(ToolArgs):
 
 
 class RecordCreateArgs(ToolArgs):
-    kind: str = Field(min_length=1, max_length=64, pattern=KIND_CODE_PATTERN)
-    title: str = Field(min_length=1, max_length=200)
-    occurredOn: str
-    localTime: str | None = None
-    category: str | None = Field(default=None, max_length=64)
-    primaryValue: str | None = None
-    primaryUnit: str | None = Field(default=None, max_length=32, pattern=UNIT_CODE_PATTERN)
-    data: dict[str, Any] = Field(default_factory=dict)
-    metrics: list[MetricArgs] = Field(default_factory=list, max_length=24)
+    kind: str = Field(
+        min_length=1,
+        max_length=64,
+        pattern=KIND_CODE_PATTERN,
+        description=(
+            "记录种类 code。可以是已登记目录中的种类，也可以是未登记的任何合法 code"
+            "（目录只是种子不是白名单），例如 work_log。"
+        ),
+    )
+    title: str = Field(
+        min_length=1,
+        max_length=200,
+        description="概括这件事的简短标题；不要编造缺失的信息。",
+    )
+    occurredOn: str = Field(
+        description=(
+            "发生日期（用户本地时区），YYYY-MM-DD。睡眠：普通“昨晚睡了 X 小时”默认记醒来当天（通常是今天）；"
+            "用户明确指定日期（如“上周五晚上那次”“12月18日晚上那次”）时用用户指定的那一天（“上周五晚上”记上周五当天，不是周六），不要擅自改成醒来次日；"
+            "本地凌晨 00:00–05:00 说“昨晚”属于跨午夜歧义，先确认是哪一晚，确认前不写；无法判断时才问，不要猜测。"
+        )
+    )
+    localTime: str | None = Field(default=None, description="发生时间 HH:mm（可选）。")
+    category: str | None = Field(
+        default=None, max_length=64, description="分类（可选；没有明确依据时不要猜）。"
+    )
+    primaryValue: str | None = Field(
+        default=None,
+        description=(
+            "主数值，十进制字符串（可选；与 primaryUnit 同时提供或同时省略）。"
+            "金额、数值不明确或矛盾时先问，不要编造。"
+        ),
+    )
+    primaryUnit: str | None = Field(
+        default=None,
+        max_length=32,
+        pattern=UNIT_CODE_PATTERN,
+        description="主单位代码（可选；与 primaryValue 同时提供或同时省略）。",
+    )
+    data: dict[str, Any] = Field(
+        default_factory=dict,
+        description=(
+            "附加数据 JSON 对象（可选）。work_log 用 data.tasks 放字符串数组逐条列明细，"
+            "卡片只读展示这些字符串；其他键不会进入卡片，data 明细不能直接用于聚合统计。"
+        ),
+    )
+    metrics: list[MetricArgs] = Field(
+        default_factory=list,
+        max_length=24,
+        description="附加指标列表（可选；每项 key/value/unit）。不要重复主数值，不要编造。",
+    )
 
     @field_validator("occurredOn", mode="before")
     @classmethod
@@ -322,7 +367,11 @@ class ProposeVoidArgs(ToolArgs):
 
 
 class QueryRecordsArgs(ToolArgs):
-    kind: str | None = Field(default=None, pattern=KIND_CODE_PATTERN)
+    kind: str | None = Field(
+        default=None,
+        pattern=KIND_CODE_PATTERN,
+        description="按种类过滤（可选；目录只是种子不是白名单，未登记 kind 也能查）。",
+    )
     category: str | None = Field(default=None, max_length=64)
     occurredOnFrom: str | None = None
     occurredOnTo: str | None = None
@@ -487,12 +536,12 @@ TOOL_MODELS: dict[str, type[ToolArgs]] = {
 }
 
 _TOOL_DESCRIPTIONS: dict[str, str] = {
-    "list_record_kinds": "列出服务端已登记的所有记录种类、主数值单位、可用附加指标和字段。",
-    "query_records": "按种类、分类、本地日期范围和状态查询当前用户自己的记录（最新在前，分页）。",
-    "query_stats": "通过服务端统计服务查询当前用户某一个种类的真实聚合统计。kind 必填（如 exercise、expense、sleep、water），每次只统计一个种类，不要把不同单位的种类混在一起；可按日/周/月分组，不要自行计算。",
-    "create_record": "新建一条记录（运动、支出、睡眠、喝水、阅读、体重或服务端存在的种类）；金额与数值使用十进制字符串，日期使用 YYYY-MM-DD，本地时间使用 HH:mm。",
-    "update_record": "修改当前用户的一条有效记录。changes 只放要修改的字段，可带 expectedVersion；已撤销记录不能修改。",
-    "void_record": "撤销当前用户的一条记录；可带 expectedVersion。重复撤销是幂等的。",
+    "list_record_kinds": "列出服务端已登记的记录种类、主数值单位、可用附加指标和字段。返回的只是已登记目录/种子，不是可记种类的白名单：未登记的合法 kind（例如 work_log）同样可以用 create_record 按通用记录保存。",
+    "query_records": "按种类、分类、本地日期范围和状态查询当前用户自己的记录（最新在前，分页）。修改、撤销记录或确认是否记过前先用它取得真实 recordId、version 与 status，不要猜 ID。",
+    "query_stats": "通过服务端统计服务查询当前用户某一个种类的真实聚合统计。kind 必填（如 exercise、expense、sleep；目录只是种子不是白名单），每次只统计一个种类，不要把不同单位的种类混在一起；可按日/周/月分组，不要自行计算。对 work_log 等通用种类，只能如实返回服务端可计算的内容或空结果；data.tasks 等明细不能直接聚合，不要编造汇总。",
+    "create_record": "新建一条记录。只在用户明确要求记录，或清楚陈述已发生且值得留存的事实（以后可能查询/复盘/统计）时调用；问候、寒暄、感谢、单纯的确认应答、提问、闲聊、临时想法、给 AI 的指令、计划、打算、愿望或未发生的安排都不要调用；若助手刚问过是否要把某件已发生的事保存为记录，用户回答“好/保存”等是在确认，可按历史里已陈述的事实创建一条。已发生但不确定是否值得留存时先问一次，确认前不写；金额、日期、对象、单位等关键信息不明或矛盾时先问，不要编造。已有相同记录时不要重复新增，除非用户明确说又发生了一次（如“又/再记一笔/另一次”）。kind 可以是目录中已登记的种类，也可以是目录外的任意合法种类——已登记目录只是种子，不是可记种类的白名单（例如 work_log）。工作日志用一条 kind=\"work_log\" 的记录：title 概括事项，data.tasks 放字符串数组逐条列明细，不要拆成多条，也不要改写成内置种类。睡眠：普通“昨晚睡了 X 小时”默认记醒来当天；用户明确指定日期（上周五晚上/12月18日晚上等）时 occurredOn 用用户指定的那一天（“上周五晚上”记上周五当天，不是周六），不要擅自改成醒来次日；本地凌晨 00:00–05:00 说“昨晚”属于跨午夜歧义，先简短确认哪一晚，确认前不写；title 用“睡眠 X 小时”这类中性写法，回复不要写成“昨晚睡了7小时（12月23日）”，记在醒来日时要说“昨晚的睡眠按醒来日记在今天（实际日期）”。金额与数值使用十进制字符串，日期使用 YYYY-MM-DD，本地时间使用 HH:mm。",
+    "update_record": "修改当前用户的一条有效记录。修改前先用 query_records 取得真实 recordId 与 version；changes 只放要修改的字段，可带 expectedVersion，未提供的字段（包括 data.tasks）保持原值；已撤销记录不能修改。",
+    "void_record": "撤销当前用户的一条记录。撤销前先用 query_records 取得真实 recordId 与 version；可带 expectedVersion。重复撤销是幂等的。",
     "propose_void_records": "当用户想一次撤销多条记录时，创建一个需要用户确认的待办提案；确认前不会撤销任何记录。",
     "schedule_notification": "为用户设置一次性本地提醒；需要标题、本地日期 deliverOn（YYYY-MM-DD）和本地时间 localTime（HH:mm）。",
     "update_notification": "修改尚未发送的提醒的标题、正文或提醒时间；changes 至少包含一项。",
@@ -646,6 +695,363 @@ def _notification_result(
 
 
 # ---------------------------------------------------------------------------
+# Chat-only create_record guard (pure social + exact duplicate on non-facts)
+# ---------------------------------------------------------------------------
+# These helpers inspect the *current* user message and existing records; they
+# never write.  The guard is deliberately narrow so ordinary creation paths
+# (records service, buttons, rule provider, plain API) are untouched:
+#   * whole-message pure greetings / thanks / farewells never create anything;
+#   * an exact duplicate of an active record is skipped only when the current
+#     message is non-fact-bearing (acknowledgement or query).  Plain fact
+#     statements, explicit record requests and explicit repeats ("又/再/另一次")
+#     are never intercepted.
+_PURE_SOCIAL_PHRASES: frozenset[str] = frozenset(
+    {
+        # greetings
+        "你好", "您好", "嗨", "嗨嗨", "哈喽", "哈罗", "hi", "hello", "hey", "好久不见",
+        "早上好", "早安", "上午好", "中午好", "下午好", "晚上好", "在吗", "在不在",
+        # thanks
+        "谢谢", "谢谢你", "谢谢啦", "谢啦", "谢了", "感谢", "感谢你", "多谢",
+        "辛苦了", "thanks", "thank you", "thx",
+        # farewells
+        "再见", "拜拜", "回见", "回头见", "晚安", "bye", "goodbye", "see you",
+    }
+)
+
+# Acknowledgements / confirmations are NOT social-only: after the assistant asks
+# "要保存为一条记录吗？", a reply like "好/保存/确认" may legitimately create the
+# one record the user is confirming.  They only take part in the duplicate
+# fallback below (an identical active record already exists).
+_ACK_PHRASES: frozenset[str] = frozenset(
+    {
+        "好", "好的", "好滴", "好哒", "好嘞", "好吧", "好呀", "好好好", "好嘞好嘞",
+        "行", "行吧", "行的", "可以", "可以的", "嗯", "嗯嗯", "嗯呢", "哦", "哦哦",
+        "噢", "噢噢", "收到", "收到了", "明白", "明白了", "知道", "知道了", "了解",
+        "了解了", "是", "是的", "对", "对的", "要", "要的", "确认", "确定", "保存",
+        "存", "记吧", "记下吧", "没问题", "ok", "okay", "yes", "yep", "sure", "fine",
+        "谢谢", "谢谢你", "感谢", "多谢", "谢了", "thanks", "thank you", "thx", "辛苦了",
+    }
+)
+_SOCIAL_PUNCT_RE = re.compile(r"[,，。.!！?？~～、;；:：…]+")
+_QUERY_LIKE_RE = re.compile(
+    r"(哪些|什么|多少|多久|几次|几天|统计|查询|查一下|查下|查一查|查查|看看|看一下|列表|列一下|明细|有没有|是否|吗|[？?])"
+)
+_REPEAT_INTENT_RE = re.compile(
+    r"(又|再|再次|重新|追加|另一次|另一(?:次|杯|笔|条|顿|份|个)|第二(?:次|杯|笔|条|顿|份|个)|"
+    r"额外|两笔|两条|again|another|one more)",
+    re.IGNORECASE,
+)
+_RECORD_REQUEST_RE = re.compile(
+    r"(记一下|记录一下|记一笔|记下来|记下|记上|帮我记|帮我保存|保存为|登记)"
+)
+_TITLE_WHITESPACE_RE = re.compile(r"\s+")
+_MODAL_SUFFIX_RE = re.compile(r"[呀啊呢哦啦哈嘛哟呐哇吧咯喽呗]+$")
+
+
+def _normalized_reply(text: str) -> str:
+    normalized = " ".join(text.strip().lower().split())
+    return normalized.strip(" \t\r\n,，。.!！?？~～、;；:：…")
+
+
+def _strip_modals(token: str) -> str:
+    """Drop trailing Chinese modal particles so "你好呀"/"谢谢啦" match the base phrase."""
+    stripped = _MODAL_SUFFIX_RE.sub("", token).strip()
+    return stripped or token
+
+
+def _consists_only_of(text: str, phrases: frozenset[str]) -> bool:
+    """True when the whole message is made of the given short reply phrases."""
+    if not isinstance(text, str):
+        return False
+    normalized = _normalized_reply(text)
+    if not normalized:
+        return False
+    if normalized in phrases or _strip_modals(normalized) in phrases:
+        return True
+    chunks = [chunk.strip() for chunk in _SOCIAL_PUNCT_RE.split(normalized) if chunk.strip()]
+    if not chunks:
+        return False
+    for chunk in chunks:
+        if chunk in phrases or _strip_modals(chunk) in phrases:
+            continue
+        parts = [_strip_modals(part) for part in chunk.split()]
+        if not parts or any(part not in phrases for part in parts):
+            return False
+    return True
+
+
+def is_pure_social_message(text: str) -> bool:
+    """Whole-message greeting / thanks / farewell, e.g. "你好！" or "谢谢". """
+    return _consists_only_of(text, _PURE_SOCIAL_PHRASES)
+
+
+def _is_pure_acknowledgement(text: str) -> bool:
+    return _consists_only_of(text, _ACK_PHRASES)
+
+
+def _message_is_non_fact_bearing(text: Any) -> bool:
+    """Conservative: True only for short acknowledgements/queries with no new fact."""
+    if not isinstance(text, str):
+        return False
+    stripped = text.strip()
+    if not stripped:
+        return False
+    if is_pure_social_message(stripped) or _is_pure_acknowledgement(stripped):
+        return True
+    if _REPEAT_INTENT_RE.search(stripped):
+        return False
+    if _RECORD_REQUEST_RE.search(stripped):
+        return False
+    return bool(_QUERY_LIKE_RE.search(stripped))
+
+
+def _canonical_json_value(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
+
+
+def _normalized_title(value: str) -> str:
+    return _TITLE_WHITESPACE_RE.sub(" ", value).strip()
+
+
+# Sleep attribution: only a plain "昨晚" (no explicit date) during local
+# 00:00-05:00 is ambiguous (just-past midnight vs. the previous night).
+_SLEEP_LAST_NIGHT_RE = re.compile(r"(昨晚|昨夜|昨天夜里|昨天晚上)")
+_EXPLICIT_SLEEP_DATE_RE = re.compile(
+    r"(上上周|上周|本周|这周|周[一二三四五六日天末]|星期[一二三四五六日天]|礼拜[一二三四五六日天]|"
+    r"\d{1,2}\s*月\s*\d{1,2}\s*[日号]|\d{1,2}\s*[日号]|前天|大前天|几号|哪一天|哪晚|哪一夜)"
+)
+SLEEP_MIDNIGHT_START_HOUR = 0
+SLEEP_MIDNIGHT_END_HOUR = 5
+
+
+def _sleep_midnight_clarification_clock(
+    db: Session, user_id: str, args: RecordCreateArgs, user_text: str, stamp: datetime
+) -> str | None:
+    """Return local HH:MM when a "昨晚" sleep proposal is cross-midnight ambiguous."""
+    if args.kind != "sleep":
+        return None
+    if not _SLEEP_LAST_NIGHT_RE.search(user_text):
+        return None
+    if _EXPLICIT_SLEEP_DATE_RE.search(user_text):
+        return None
+    tz_name = get_user_timezone(db, user_id)
+    local_now = local_datetime(stamp, tz_name)
+    if not (SLEEP_MIDNIGHT_START_HOUR <= local_now.hour < SLEEP_MIDNIGHT_END_HOUR):
+        return None
+    return local_now.strftime("%H:%M")
+
+
+def create_record_fingerprint(arguments: Any) -> str | None:
+    """Canonical fingerprint of validated create_record arguments.
+
+    The chat loop uses it to collapse repeated identical create_record calls
+    inside one assistant reply.  Malformed arguments return ``None`` and are
+    never cached.
+    """
+    if not isinstance(arguments, Mapping):
+        return None
+    try:
+        args = RecordCreateArgs.model_validate(dict(arguments))
+        normalized = args.model_dump(mode="json", by_alias=True)
+    except Exception:
+        return None
+    metrics = normalized.get("metrics")
+    if isinstance(metrics, list):
+        normalized["metrics"] = sorted(
+            metrics,
+            key=lambda item: (
+                str(item.get("key", "")),
+                str(item.get("value", "")),
+                str(item.get("unit", "")),
+            ),
+        )
+    try:
+        return json.dumps(
+            normalized,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+            default=str,
+        )
+    except Exception:
+        return None
+
+
+def _find_exact_active_duplicate(
+    db: Session, user_id: str, args: RecordCreateArgs, *, stamp: datetime
+) -> Record | None:
+    """Return an active record of this user with identical core facts, if any."""
+    try:
+        occurred_on = date.fromisoformat(args.occurredOn)
+    except ValueError:
+        return None
+    tz_name = get_user_timezone(db, user_id)
+    if args.localTime is not None:
+        # An unresolvable wall-clock time is left to the regular validation path.
+        try:
+            _, occurred_on = records_service.resolve_occurred_at(
+                occurred_on=occurred_on,
+                local_time=args.localTime,
+                reference_time=stamp,
+                tz_name=tz_name,
+            )
+        except APIError:
+            return None
+    candidates = list(
+        db.scalars(
+            select(Record)
+            .where(
+                Record.user_id == user_id,
+                Record.status == "active",
+                Record.kind == args.kind,
+                Record.occurred_on == occurred_on,
+            )
+            .order_by(Record.created_at.desc(), Record.id.desc())
+        )
+    )
+    if not candidates:
+        return None
+    metrics_by_record = records_service.metrics_for_records(db, [row.id for row in candidates])
+    want_title = _normalized_title(args.title)
+    want_primary = args.primaryValue
+    want_unit = args.primaryUnit or None
+    want_category = args.category or None
+    want_data = _canonical_json_value(args.data)
+    want_metrics = sorted((metric.key, metric.value, metric.unit) for metric in args.metrics)
+    for record in candidates:
+        if _normalized_title(record.title) != want_title:
+            continue
+        got_primary = (
+            canonical_decimal_str(record.primary_value)
+            if record.primary_value is not None
+            else None
+        )
+        if got_primary != want_primary:
+            continue
+        if (record.primary_unit or None) != want_unit:
+            continue
+        if (record.category or None) != want_category:
+            continue
+        got_metrics = sorted(
+            (
+                row.metric_key,
+                canonical_decimal_str(row.numeric_value) or "0",
+                row.unit,
+            )
+            for row in metrics_by_record.get(record.id, [])
+        )
+        if got_metrics != want_metrics:
+            continue
+        stored_data = record.data if isinstance(record.data, dict) else {}
+        if _canonical_json_value(stored_data) != want_data:
+            continue
+        if args.localTime is not None and local_time_str(record.occurred_at, tz_name) != args.localTime:
+            continue
+        return record
+    return None
+
+
+def _social_skip_payload() -> dict[str, Any]:
+    return {
+        "ok": True,
+        "resourceType": "record",
+        "applied": False,
+        "skipped": True,
+        "skippedReason": "pure_social_message",
+        "blocks": [],
+        "message": (
+            "当前用户消息只是问候、感谢或告别，没有新增记录，也没有出卡。"
+            "不要声称已经新建、保存或记录；简短自然地回应用户即可。"
+        ),
+    }
+
+
+def _duplicate_skip_payload(db: Session, user_id: str, existing: Record) -> dict[str, Any]:
+    _kind, full, card, _blocks = _record_artifacts(
+        db, user_id, existing, include_blocks=False
+    )
+    return {
+        "ok": True,
+        "resourceType": "record",
+        "resourceId": existing.id,
+        "applied": False,
+        "skipped": True,
+        "duplicate": True,
+        "existing": {
+            "recordId": existing.id,
+            "version": existing.version,
+            "status": existing.status,
+        },
+        "record": copy.deepcopy(full),
+        "card": copy.deepcopy(card),
+        "blocks": [],
+        "message": (
+            "当前用户已有一条完全相同的有效记录，本次未新增记录、未重复出卡。"
+            "请直接告诉用户这条记录已经存在；只有用户明确表示这是又一次独立发生的事"
+            "并确认要再记时，才按新的要求记录。"
+        ),
+    }
+
+
+def _sleep_clarification_payload(local_clock: str) -> dict[str, Any]:
+    return {
+        "ok": True,
+        "resourceType": "record",
+        "applied": False,
+        "skipped": True,
+        "needsClarification": True,
+        "skippedReason": "sleep_midnight_ambiguity",
+        "blocks": [],
+        "message": (
+            f"用户本地现在是凌晨 {local_clock}，用户说“昨晚睡了…”可能指刚过去的深夜，也可能指前一夜，"
+            "属于跨午夜歧义。本次没有写入记录。请先用一句简短的话确认是哪一晚"
+            "（例如：是刚过去的这个深夜，还是前一夜？），在用户确认前不要调用 create_record；"
+            "用户确认后再按确认的日期记录。"
+        ),
+    }
+
+
+def guard_create_record(
+    db: Session,
+    user_id: str,
+    arguments: Any,
+    *,
+    user_text: str,
+    stamp: datetime,
+) -> dict[str, Any] | None:
+    """Server-side chat guard for a model-proposed create_record call.
+
+    Returns a non-writing payload when the call must be skipped, otherwise
+    ``None`` so the caller runs the regular ``execute_tool`` path.  It never
+    persists a record, block or audit row and never mutates existing rows.
+    """
+    if not isinstance(user_text, str):
+        return None
+    if is_pure_social_message(user_text):
+        return _social_skip_payload()
+    parsed: RecordCreateArgs | None = None
+    if isinstance(arguments, Mapping):
+        try:
+            parsed = RecordCreateArgs.model_validate(dict(arguments))
+        except ValidationError:
+            parsed = None
+    if parsed is not None:
+        local_clock = _sleep_midnight_clarification_clock(
+            db, user_id, parsed, user_text, stamp
+        )
+        if local_clock is not None:
+            return _sleep_clarification_payload(local_clock)
+    if not _message_is_non_fact_bearing(user_text):
+        return None
+    if parsed is None:
+        return None
+    existing = _find_exact_active_duplicate(db, user_id, parsed, stamp=stamp)
+    if existing is None:
+        return None
+    return _duplicate_skip_payload(db, user_id, existing)
+
+
+# ---------------------------------------------------------------------------
 # Handlers (all run inside execute_tool's transaction, never commit themselves)
 # ---------------------------------------------------------------------------
 def _handle_list_kinds(
@@ -664,6 +1070,10 @@ def _handle_list_kinds(
         "resourceType": "record_kinds",
         "kinds": kinds,
         "count": len(kinds),
+        "note": (
+            "以上只是已登记的记录种类目录/种子，不是可记种类的白名单；"
+            "未登记的合法 kind（例如 work_log）也可以用 create_record 按通用记录保存。"
+        ),
         "result": {"kinds": kinds},
     }
 
@@ -1287,6 +1697,9 @@ __all__ = [
     "TOOL_HANDLERS",
     "TOOL_SPEC_BY_NAME",
     "WRITE_TOOLS",
+    "create_record_fingerprint",
     "get_tool_specs",
+    "guard_create_record",
+    "is_pure_social_message",
     "execute_tool",
 ]

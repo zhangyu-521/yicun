@@ -93,6 +93,7 @@ function sanitizeRecordCard(raw: unknown): RecordCardProps | null {
     kind: d.kind,
     title: d.title,
     tags: d.tags ?? [],
+    ...(d.tasks && d.tasks.length > 0 ? { tasks: d.tasks } : {}),
     occurredOn: d.occurredOn,
     status: d.status,
     version: d.version,

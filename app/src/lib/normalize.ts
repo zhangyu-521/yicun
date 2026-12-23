@@ -47,6 +47,31 @@ function stringList(value: unknown): string[] {
   return value.filter((item): item is string => typeof item === 'string')
 }
 
+export const RECORD_TASKS_MAX_ITEMS = 20
+export const RECORD_TASK_MAX_LENGTH = 200
+
+/**
+ * work_log 等记录的只读事项：只接受 data.tasks 里的字符串项。
+ * 忽略非法/空白项，最多 20 条，每条截断到 200 字符；其他 data 字段不会进入卡片。
+ */
+export function normalizeRecordTasks(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  const tasks: string[] = []
+  for (const item of raw) {
+    if (typeof item !== 'string') continue
+    const trimmed = item.trim()
+    if (!trimmed) continue
+    const chars = Array.from(trimmed)
+    tasks.push(
+      chars.length > RECORD_TASK_MAX_LENGTH
+        ? `${chars.slice(0, RECORD_TASK_MAX_LENGTH - 1).join('')}…`
+        : trimmed,
+    )
+    if (tasks.length >= RECORD_TASKS_MAX_ITEMS) break
+  }
+  return tasks
+}
+
 export function malformed(message = '服务器返回的内容格式异常，请稍后重试。'): Error & { code?: string } {
   const error = new Error(message) as Error & { code?: string }
   error.name = 'MalformedResponseError'
@@ -242,6 +267,7 @@ export function cardFromRecord(record: RecordFull, previous?: RecordCardProps): 
     : previousActions && previousActions.length > 0
       ? previousActions
       : ACTION_FALLBACKS
+  const tasks = normalizeRecordTasks(record.data.tasks)
   const metrics = record.metrics.map((metric) => ({
     key: metric.key,
     ...(metric.label ? { label: metric.label } : {}),
@@ -265,5 +291,6 @@ export function cardFromRecord(record: RecordFull, previous?: RecordCardProps): 
     ...(record.updatedAt ? { updatedAt: record.updatedAt } : {}),
     ...(record.createdAt ? { createdAt: record.createdAt } : {}),
     ...(previous?.kindLabel ? { kindLabel: previous.kindLabel } : {}),
+    ...(tasks.length > 0 ? { tasks } : {}),
   }
 }

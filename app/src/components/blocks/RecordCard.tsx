@@ -41,6 +41,7 @@ function RecordCardView({ data, ctx }: { data: RecordCardModel; ctx: BlockContex
   const primary = data.primary
   const metrics = data.metrics ?? []
   const tags = data.tags ?? []
+  const tasks = data.tasks ?? []
   const wasEdited = data.version > 1 || Boolean(data.updatedAt && data.createdAt && data.updatedAt !== data.createdAt)
 
   async function handleVoid() {
@@ -113,6 +114,38 @@ function RecordCardView({ data, ctx }: { data: RecordCardModel; ctx: BlockContex
         {data.title}
       </h3>
 
+      {tasks.length > 0 && (
+        <section
+          aria-label="事项"
+          className={cn(
+            'mt-3 rounded-[16px] border border-[var(--line-soft)] px-4 py-3',
+            voided ? 'bg-[var(--paper-100)]/35' : 'bg-[var(--paper-100)]/55',
+          )}
+        >
+          <h4 className="text-[11px] font-medium tracking-[0.12em] text-[var(--ink-500)]">事项</h4>
+          <ol className="mt-1.5 grid list-none gap-1.5 p-0">
+            {tasks.map((task, index) => (
+              <li key={`${index}-${task}`} className="flex min-w-0 items-start gap-2">
+                <span
+                  aria-hidden="true"
+                  className="font-numeric mt-0.5 w-5 shrink-0 text-right text-[11px] font-medium leading-5 text-[var(--leaf-700)]"
+                >
+                  {index + 1}.
+                </span>
+                <span
+                  className={cn(
+                    'min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere] text-[13.5px] leading-6',
+                    voided ? 'text-[var(--ink-600)]' : 'text-[var(--ink-900)]',
+                  )}
+                >
+                  {task}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+
       {(primary || metrics.length > 0) && (
         <div
           className={cn(
@@ -160,14 +193,14 @@ function RecordCardView({ data, ctx }: { data: RecordCardModel; ctx: BlockContex
       {(data.category || tags.length > 0) && (
         <div className="mt-3 flex flex-wrap items-center gap-1.5">
           {data.category && (
-            <span className="inline-flex items-center rounded-full border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1 text-xs leading-5 text-[var(--ink-600)]">
+            <span className="inline-flex max-w-full min-w-0 items-center break-words rounded-full border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1 text-xs leading-5 text-[var(--ink-600)] [overflow-wrap:anywhere]">
               <span className="sr-only">分类：</span>{data.category}
             </span>
           )}
           {tags.slice(0, 8).map((tag, index) => (
             <span
               key={`${tag}-${index}`}
-              className="inline-flex max-w-full items-center break-words rounded-full bg-[var(--paper-100)] px-2.5 py-1 text-xs leading-5 text-[var(--ink-600)]"
+              className="inline-flex min-w-0 max-w-full items-center break-words rounded-full bg-[var(--paper-100)] px-2.5 py-1 text-xs leading-5 text-[var(--ink-600)] [overflow-wrap:anywhere]"
             >
               <span className="sr-only">标签：</span>{tag}
             </span>

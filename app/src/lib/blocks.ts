@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import type { RawAssistantBlock, RecordAction } from '@/types'
-import { isRecord } from '@/lib/normalize'
+import { isRecord, normalizeRecordTasks } from '@/lib/normalize'
 
 /**
  * Generative UI 的前端块契约（与后端 schemaVersion=1 对齐）。
@@ -66,6 +66,11 @@ export const recordCardSchema = z.looseObject({
   kind: z.string().min(1).max(64),
   title: z.string().min(1).max(240),
   tags: z.array(z.string().max(80)).max(24).optional().default([]),
+  /** 可选只读事项（仅由 data.tasks 净化为字符串列表）；非法或空值忽略，不牵连同卡其他内容。 */
+  tasks: z.unknown().transform((value) => {
+    const tasks = normalizeRecordTasks(value)
+    return tasks.length > 0 ? tasks : undefined
+  }),
   occurredOn: z.string().min(1).max(64),
   status: z.enum(['active', 'voided']),
   version: z.number().finite(),
