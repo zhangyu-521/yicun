@@ -1,0 +1,328 @@
+{
+  "username": "accept_1w5aw3cqkt",
+  "user_id": "f7b0f631-38cb-4155-9663-3e57feb51041",
+  "results": [
+    {
+      "label": "worklog_plain_sse",
+      "user": "下午核对北京觅可银行日记账、开具发票、审核费用报销单、付款",
+      "elapsedSec": 14.38,
+      "status": "completed",
+      "reply": "已记录今天（12月23日）的工作日志「下午财务核对与付款」：\n\n- 核对北京觅可银行日记账\n- 开具发票\n- 审核费用报销单\n- 付款",
+      "newRecords": [
+        {
+          "kind": "work_log",
+          "title": "下午财务核对与付款",
+          "occurredOn": "2026-12-23",
+          "status": "active",
+          "tasks": [
+            "核对北京觅可银行日记账",
+            "开具发票",
+            "审核费用报销单",
+            "付款"
+          ]
+        }
+      ],
+      "changedRecords": [],
+      "cards": [
+        {
+          "type": "record_card",
+          "kind": "work_log",
+          "title": "下午财务核对与付款",
+          "occurredOn": "2026-12-23",
+          "status": "active",
+          "tasks": [
+            "核对北京觅可银行日记账",
+            "开具发票",
+            "审核费用报销单",
+            "付款"
+          ]
+        }
+      ],
+      "trace": [
+        "读取消息",
+        "理解你的话",
+        "保存记录",
+        "整理回复"
+      ],
+      "meta": {
+        "progressCount": 8,
+        "progressLabels": [
+          "读取消息",
+          "读取消息",
+          "理解你的话",
+          "理解你的话",
+          "保存记录",
+          "保存记录",
+          "整理回复",
+          "整理回复"
+        ],
+        "firstProgressAt": 0.12,
+        "doneAt": 14.3
+      }
+    },
+    {
+      "label": "greeting_after",
+      "user": "你好",
+      "elapsedSec": 2.25,
+      "status": "completed",
+      "reply": "你好，有什么可以帮你的？",
+      "newRecords": [],
+      "changedRecords": [],
+      "cards": [],
+      "trace": [
+        "读取消息",
+        "理解你的话"
+      ],
+      "meta": {}
+    },
+    {
+      "label": "exercise_explicit",
+      "user": "记一下：今天跑步30分钟",
+      "elapsedSec": 5.2,
+      "status": "completed",
+      "reply": "已记录今天（12月23日）的运动：跑步 30 分钟（有氧）。",
+      "newRecords": [
+        {
+          "kind": "exercise",
+          "title": "跑步 30 分钟",
+          "occurredOn": "2026-12-23",
+          "status": "active",
+          "tasks": []
+        }
+      ],
+      "changedRecords": [],
+      "cards": [
+        {
+          "type": "record_card",
+          "kind": "exercise",
+          "title": "跑步 30 分钟",
+          "occurredOn": "2026-12-23",
+          "status": "active",
+          "tasks": []
+        }
+      ],
+      "trace": [
+        "读取消息",
+        "理解你的话",
+        "保存记录",
+        "整理回复"
+      ],
+      "meta": {}
+    },
+    {
+      "label": "void_explicit",
+      "user": "撤销刚才那条跑步记录",
+      "elapsedSec": 12.89,
+      "status": "completed",
+      "reply": "已撤销今天（12月23日）那条「跑步 30 分钟」的运动记录。",
+      "newRecords": [],
+      "changedRecords": [
+        {
+          "kind": "exercise",
+          "title": "跑步 30 分钟",
+          "status": "voided",
+          "version": 2,
+          "tasks": []
+        }
+      ],
+      "cards": [
+        {
+          "type": "record_card",
+          "kind": "exercise",
+          "title": "跑步 30 分钟",
+          "occurredOn": "2026-12-23",
+          "status": "voided",
+          "tasks": []
+        }
+      ],
+      "trace": [
+        "读取消息",
+        "理解你的话",
+        "查找记录",
+        "撤销记录",
+        "整理回复"
+      ],
+      "meta": {}
+    },
+    {
+      "label": "sleep_default",
+      "user": "昨晚睡了7小时",
+      "elapsedSec": 12.64,
+      "status": "completed",
+      "reply": "已记录睡眠 7 小时。昨晚的睡眠按醒来日记在今天（2026年12月23日）。",
+      "newRecords": [
+        {
+          "kind": "sleep",
+          "title": "睡眠 7 小时",
+          "occurredOn": "2026-12-23",
+          "status": "active",
+          "tasks": []
+        }
+      ],
+      "changedRecords": [],
+      "cards": [
+        {
+          "type": "record_card",
+          "kind": "sleep",
+          "title": "睡眠 7 小时",
+          "occurredOn": "2026-12-23",
+          "status": "active",
+          "tasks": []
+        }
+      ],
+      "trace": [
+        "读取消息",
+        "理解你的话",
+        "保存记录",
+        "整理回复"
+      ],
+      "meta": {}
+    },
+    {
+      "label": "plan_no_write",
+      "user": "明天打算跑步5公里",
+      "elapsedSec": 5.25,
+      "status": "completed",
+      "reply": "这是明天的计划，我先不记成已发生的事。需要我设个提醒吗？比如明天什么时候提醒你跑步？",
+      "newRecords": [],
+      "changedRecords": [],
+      "cards": [],
+      "trace": [
+        "读取消息",
+        "理解你的话"
+      ],
+      "meta": {}
+    },
+    {
+      "label": "ambiguous",
+      "user": "今天好像花了不少钱，但记不清具体多少",
+      "elapsedSec": 3.48,
+      "status": "completed",
+      "reply": "金额不明确，我先不记。大概花了多少，或者记得是哪几笔吗？",
+      "newRecords": [],
+      "changedRecords": [],
+      "cards": [],
+      "trace": [
+        "读取消息",
+        "理解你的话"
+      ],
+      "meta": {}
+    },
+    {
+      "label": "worklog_stats",
+      "user": "这周工作日志有多少条？",
+      "elapsedSec": 8.58,
+      "status": "completed",
+      "reply": "本周（12月21日–27日）共有 1 条工作日志记录。",
+      "newRecords": [],
+      "changedRecords": [],
+      "cards": [
+        {
+          "type": "stat_card",
+          "kind": null,
+          "title": "work_log · 记录数",
+          "occurredOn": null,
+          "status": null,
+          "tasks": null
+        }
+      ],
+      "trace": [
+        "读取消息",
+        "理解你的话",
+        "查询记录统计",
+        "整理回复"
+      ],
+      "meta": {}
+    }
+  ],
+  "finalRecords": [
+    {
+      "id": "cf060f7d-a82a-4d94-a167-3191fe58133d",
+      "recordId": "cf060f7d-a82a-4d94-a167-3191fe58133d",
+      "kind": "sleep",
+      "kindName": "睡眠",
+      "title": "睡眠 7 小时",
+      "tags": [],
+      "occurredOn": "2026-12-23",
+      "category": null,
+      "primary": {
+        "value": "7",
+        "unit": "hour",
+        "display": "7 小时"
+      },
+      "metrics": [],
+      "tasks": [],
+      "status": "active",
+      "version": 1,
+      "updatedAt": "2026-12-23T15:48:32.973Z",
+      "actions": [
+        {
+          "name": "edit_record",
+          "label": "修改",
+          "style": "default"
+        },
+        {
+          "name": "void_record",
+          "label": "撤销",
+          "style": "danger"
+        }
+      ]
+    },
+    {
+      "id": "40822d0b-1774-4072-b084-3c9d1253c685",
+      "recordId": "40822d0b-1774-4072-b084-3c9d1253c685",
+      "kind": "exercise",
+      "kindName": "运动",
+      "title": "跑步 30 分钟",
+      "tags": [
+        "跑步"
+      ],
+      "occurredOn": "2026-12-23",
+      "category": "有氧",
+      "primary": {
+        "value": "30",
+        "unit": "minute",
+        "display": "30 分钟"
+      },
+      "metrics": [],
+      "tasks": [],
+      "status": "voided",
+      "version": 2,
+      "updatedAt": "2026-12-23T15:48:11.198Z",
+      "actions": []
+    },
+    {
+      "id": "3912a18a-2905-47e5-8e8d-baad3bbabc11",
+      "recordId": "3912a18a-2905-47e5-8e8d-baad3bbabc11",
+      "kind": "work_log",
+      "kindName": "work_log",
+      "title": "下午财务核对与付款",
+      "tags": [],
+      "occurredOn": "2026-12-23",
+      "category": null,
+      "primary": null,
+      "metrics": [],
+      "tasks": [
+        "核对北京觅可银行日记账",
+        "开具发票",
+        "审核费用报销单",
+        "付款"
+      ],
+      "status": "active",
+      "version": 1,
+      "updatedAt": "2026-12-23T15:48:00.909Z",
+      "actions": [
+        {
+          "name": "edit_record",
+          "label": "修改",
+          "style": "default"
+        },
+        {
+          "name": "void_record",
+          "label": "撤销",
+          "style": "danger"
+        }
+      ]
+    }
+  ]
+}
