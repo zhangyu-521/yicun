@@ -24,7 +24,10 @@ import {
   normalizeUserMessage,
 } from '@/lib/normalize'
 
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8001').replace(/\/$/, '')
+// Empty/default = same-origin `/api/...`. Production Nginx proxies /api to the
+// backend; local `vite`/`vite preview` proxy it to 127.0.0.1:8001. This avoids
+// mixed-content and CORS failures after the HTTPS domain cutover.
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').trim().replace(/\/$/, '')
 
 interface ApiErrorBody {
   error?: {

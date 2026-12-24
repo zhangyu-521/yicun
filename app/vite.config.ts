@@ -6,6 +6,26 @@ import { inspectAttr } from 'kimi-plugin-inspect-react'
 
 export default defineConfig({
   base: './',
+  // Local dev/preview become same-origin with the API. Production uses Nginx.
+  server: {
+    port: 3000,
+    proxy: {
+      '/api': {
+        target: 'http://127.0.0.1:8001',
+        changeOrigin: true,
+      },
+    },
+  },
+  preview: {
+    host: '127.0.0.1',
+    port: 5173,
+    proxy: {
+      '/api': {
+        target: 'http://127.0.0.1:8001',
+        changeOrigin: true,
+      },
+    },
+  },
   plugins: [
     inspectAttr(),
     react(),
@@ -42,9 +62,6 @@ export default defineConfig({
       },
     }),
   ],
-  server: {
-    port: 3000,
-  },
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
