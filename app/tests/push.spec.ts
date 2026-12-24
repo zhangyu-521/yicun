@@ -49,6 +49,12 @@ interface PushMockConfig {
   permissionAfterRequest?: NotificationPermission
   subscription?: MockSubscriptionSpec | null
   newSubscription?: MockSubscriptionSpec
+  /** 模拟 Chrome/FCM 不可达：第 N 次（从 1 开始）pushManager.subscribe() 永远不 resolve。 */
+  hangSubscribeCall?: number
+  /** 模拟旧 VAPID key 残留：第一次 subscribe 抛 InvalidStateError（随后会清旧订阅并重订）。 */
+  staleRetryOnFirstSubscribe?: boolean
+  /** 配合 staleRetryOnFirstSubscribe：初始化时 getSubscription 先隐藏旧订阅，让页面处于“未订阅”可点击状态。 */
+  hideSubscriptionUntilRetry?: boolean
   withoutPushManager?: boolean
   withoutNotification?: boolean
   userAgent?: string
@@ -183,6 +189,8 @@ function installPushMocks(config: PushMockConfig) {
   const pushManager = {
     getSubscription: async () => {
       state.getSubscriptionCalls += 1
+      // 旧订阅只在第一次 subscribe 触发 InvalidStateError 后才可见（用于驱动 stale 重订分支）。
+      if (config.hideSubscriptionUntilRetry && state.subscribeCalls.length === 0) return null
       return currentSubscription
     },
     subscribe: async (options?: { userVisibleOnly?: boolean; applicationServerKey?: ArrayBufferView | ArrayBuffer | string | null }) => {
@@ -196,6 +204,16 @@ function installPushMocks(config: PushMockConfig) {
         }
       }
       state.subscribeCalls.push({ userVisibleOnly: options?.userVisibleOnly === true, keyBytes })
+      const call = state.subscribeCalls.length
+      if (call === 1 && config.staleRetryOnFirstSubscribe) {
+        const staleError = new Error('stale subscription uses an old applicationServerKey')
+        staleError.name = 'InvalidStateError'
+        throw staleError
+      }
+      if (call === config.hangSubscribeCall) {
+        // 永不 settle 的 Promise：模拟 pushManager.subscribe 在 FCM 不可达时无限挂起。
+        return new Promise<never>(() => undefined)
+      }
       if (!currentSubscription) currentSubscription = makeSubscription(newSpec)
       return currentSubscription
     },
@@ -459,6 +477,107 @@ test('默认状态点击开启：手势内请求权限→subscribe(applicationSe
   expect(api.deleteRequests).toHaveLength(1)
   expect(api.deleteRequests[0].authorization).toBe(`Bearer ${TOKEN}`)
   expect(api.deleteRequests[0].body).toEqual({ endpoint: NEW_ENDPOINT })
+})
+
+test('pushManager.subscribe 永不 resolve：15 秒超时后显示可读错误、释放 busy 并恢复“开启浏览器提醒”可重试', async ({ page }) => {
+  // 必须在页面加载前安装 fake clock，页面里创建的 withTimeout 计时器才会被接管。
+  await page.clock.install()
+  const api = await setupPushApp(page, {
+    mock: { permission: 'default', permissionAfterRequest: 'granted', hangSubscribeCall: 1 },
+  })
+  await openSheet(page)
+  const section = pushSection(page)
+  await expect(section).toHaveAttribute('data-push-state', 'default')
+
+  await section.getByRole('button', { name: '开启浏览器提醒' }).click()
+
+  // 第一次 subscribe 永不 settle：按钮进入“正在开启…”且禁用，期间不能假装成功。
+  const enable = section.getByTestId('push-enable')
+  await expect(enable).toHaveText('正在开启…')
+  await expect(enable).toBeDisabled()
+  await expect(enable).toHaveAttribute('aria-busy', 'true')
+  await expect.poll(async () => (await pushSnapshot(page)).subscribeCalls.length).toBe(1)
+  await expect(section).toHaveAttribute('data-push-state', 'default')
+  expect(api.postRequests).toEqual([])
+
+  // 源码常量 SUBSCRIBE_TIMEOUT_MS=15000；快进 30s（< 60s 通知轮询）即可触发超时。
+  await page.clock.fastForward(30_000)
+
+  await expect(section).toHaveAttribute('data-push-state', 'granted_unsubscribed')
+  await expect(section.getByTestId('push-status')).toHaveText('未开启')
+  const error = section.getByTestId('push-error')
+  await expect(error).toContainText('浏览器推送服务连接超时，可能是当前网络无法访问浏览器推送服务。')
+  await expect(error).toContainText('请重试，或换用 Edge / Safari（iPhone 需添加到主屏幕）')
+  // busy 已在 finally 释放：“开启浏览器提醒”按钮恢复可点，不再显示“正在开启…”。
+  await expect(enable).toBeVisible()
+  await expect(enable).toBeEnabled()
+  await expect(enable).toHaveText('开启浏览器提醒')
+  await expect(enable).not.toHaveAttribute('aria-busy', 'true')
+  // 没拿到订阅：不 POST、状态不是 subscribed（不假成功）。
+  expect(api.postRequests).toEqual([])
+  let snapshot = await pushSnapshot(page)
+  expect(snapshot.permissionRequests).toBe(1)
+  expect(snapshot.subscribeCalls).toHaveLength(1)
+
+  // 按钮恢复后可直接重试：第二次 subscribe 正常返回 → 订阅成功并 POST。
+  await enable.click()
+  await expect(section).toHaveAttribute('data-push-state', 'subscribed')
+  await expect(section.getByTestId('push-status')).toHaveText('已开启')
+  await expect(section.getByTestId('push-error')).toHaveCount(0)
+  await expect(section.getByRole('button', { name: '关闭浏览器提醒' })).toBeEnabled()
+  snapshot = await pushSnapshot(page)
+  expect(snapshot.permissionRequests).toBe(2)
+  expect(snapshot.subscribeCalls).toHaveLength(2)
+  expect(api.postRequests).toHaveLength(1)
+  expect(api.postRequests[0].body).toEqual({ endpoint: NEW_ENDPOINT, p256dh: P256DH, auth: AUTH, expiresAt: null })
+})
+
+test('stale 旧订阅重订同样受超时约束：清掉旧 key 订阅、第二次 subscribe 挂起→超时恢复按钮，重试成功', async ({ page }) => {
+  await page.clock.install()
+  const api = await setupPushApp(page, {
+    mock: {
+      permission: 'granted',
+      permissionAfterRequest: 'granted',
+      subscription: { endpoint: BASE_ENDPOINT, p256dh: 'stale-p256dh', auth: 'stale-auth', expirationTime: null },
+      hideSubscriptionUntilRetry: true,
+      staleRetryOnFirstSubscribe: true,
+      hangSubscribeCall: 2,
+    },
+  })
+  await openSheet(page)
+  const section = pushSection(page)
+  // 初始化时旧订阅还不可见 → 已授权未订阅，可以点击开启。
+  await expect(section).toHaveAttribute('data-push-state', 'granted_unsubscribed')
+
+  await section.getByRole('button', { name: '开启浏览器提醒' }).click()
+  const enable = section.getByTestId('push-enable')
+  // 第一次 subscribe 抛 InvalidStateError → 清掉旧订阅 → 第二次 subscribe 挂起。
+  await expect.poll(async () => (await pushSnapshot(page)).subscribeCalls.length).toBe(2)
+  await expect(enable).toHaveText('正在开启…')
+  await expect(enable).toBeDisabled()
+  let snapshot = await pushSnapshot(page)
+  expect(snapshot.unsubscribeCalls).toBe(1)
+  expect(api.postRequests).toEqual([])
+
+  await page.clock.fastForward(30_000)
+
+  // 重订那次也受 SUBSCRIBE_TIMEOUT_MS 约束：超时后报错并恢复按钮，不留下“正在开启…”。
+  await expect(section).toHaveAttribute('data-push-state', 'granted_unsubscribed')
+  await expect(section.getByTestId('push-error')).toContainText('浏览器推送服务连接超时')
+  await expect(enable).toBeEnabled()
+  await expect(enable).toHaveText('开启浏览器提醒')
+  snapshot = await pushSnapshot(page)
+  expect(snapshot.subscribeCalls).toHaveLength(2)
+  expect(api.postRequests).toEqual([])
+
+  // 再点一次：第三次 subscribe 正常返回新订阅 → 成功并 POST 新 endpoint。
+  await enable.click()
+  await expect(section).toHaveAttribute('data-push-state', 'subscribed')
+  await expect(section.getByTestId('push-error')).toHaveCount(0)
+  snapshot = await pushSnapshot(page)
+  expect(snapshot.subscribeCalls).toHaveLength(3)
+  expect(api.postRequests).toHaveLength(1)
+  expect(api.postRequests[0].body).toEqual({ endpoint: NEW_ENDPOINT, p256dh: P256DH, auth: AUTH, expiresAt: null })
 })
 
 test('已授权未订阅（granted_unsubscribed）：显示“未开启”，点击可直接订阅成功', async ({ page }) => {

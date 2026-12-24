@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+import logging
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -25,6 +26,13 @@ settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    # Uvicorn configures its own loggers but not the application/root logger;
+    # without a root handler, INFO chat/push metrics are silently dropped in
+    # production.  Keep one concise line format for journald.
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+    )
     init_db()
     warn_if_rule_provider_in_production(settings)
     yield

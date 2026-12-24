@@ -60,6 +60,12 @@ export interface UsePushNotificationsResult {
 }
 
 const READY_TIMEOUT_MS = 8_000
+// Chrome 在无法访问推送服务（例如 FCM 不可达）时 pushManager.subscribe() 可能无限挂起：
+// 给订阅本身设上限，超时后暴露可读错误并恢复“未开启”状态，绝不一直卡在“正在开启…”。
+// 15s 足够覆盖正常的推送服务握手；stale 旧订阅重订那次也走同一个上限。
+const SUBSCRIBE_TIMEOUT_MS = 15_000
+const SUBSCRIBE_TIMEOUT_MESSAGE =
+  '浏览器推送服务连接超时，可能是当前网络无法访问浏览器推送服务。请重试，或换用 Edge / Safari（iPhone 需添加到主屏幕）。'
 // 退出登录是 best-effort：Service Worker 一直没就绪时不能把用户卡在登录态。
 const LOGOUT_READY_TIMEOUT_MS = 1_500
 
@@ -141,6 +147,18 @@ function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promi
   })
 }
 
+/** 订阅浏览器推送并设置超时；成功返回 PushSubscription，超时 reject 带可读中文 message 的 Error。 */
+function subscribeWithTimeout(
+  pushManager: PushManager,
+  applicationServerKey: Uint8Array<ArrayBuffer>,
+): Promise<PushSubscription> {
+  return withTimeout(
+    pushManager.subscribe({ userVisibleOnly: true, applicationServerKey }),
+    SUBSCRIBE_TIMEOUT_MS,
+    SUBSCRIBE_TIMEOUT_MESSAGE,
+  )
+}
+
 function endpointOf(subscription: PushSubscription): string {
   try {
     const json: unknown = subscription.toJSON()
@@ -176,7 +194,8 @@ function toPushPayload(subscription: PushSubscription): PushSubscriptionPayload 
 }
 
 function isInvalidStateError(reason: unknown): boolean {
-  return reason instanceof Error && reason.name === 'InvalidStateError'
+  // 浏览器抛的是 DOMException；不同实现里它不一定 instanceof Error，所以按 name 判断。
+  return typeof reason === 'object' && reason !== null && (reason as { name?: unknown }).name === 'InvalidStateError'
 }
 
 /** 把后端的推送错误码翻成可执行的中文提示；未知错误保留真实、可读的 message。 */
@@ -433,14 +452,15 @@ export function usePushNotifications(token: string | null): UsePushNotifications
 
       let subscription: PushSubscription
       try {
-        subscription = await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey })
+        subscription = await subscribeWithTimeout(pushManager, applicationServerKey)
       } catch (reason) {
         // 浏览器里残留了使用旧 VAPID key 的订阅时会抛 InvalidStateError：清掉旧订阅后重试一次。
         if (!isInvalidStateError(reason)) throw reason
         const stale = await pushManager.getSubscription().catch(() => null)
         if (!stale) throw reason
         await stale.unsubscribe().catch(() => undefined)
-        subscription = await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey })
+        // 重订同样受 SUBSCRIBE_TIMEOUT_MS 约束，避免第二次 subscribe 再次无限挂起。
+        subscription = await subscribeWithTimeout(pushManager, applicationServerKey)
       }
       if (gen !== generationRef.current) return { ok: false, message: '登录状态已变化，请重新操作。' }
 
@@ -476,7 +496,10 @@ export function usePushNotifications(token: string | null): UsePushNotifications
     } catch (reason) {
       if (gen !== generationRef.current) return { ok: false, message: '登录状态已变化，请重新操作。' }
       const message = pushErrorMessage(reason, '开启浏览器提醒没有成功，请稍后重试。')
-      setState('error')
+      // 还没拿到本机订阅（典型：推送服务连接超时、浏览器拒绝创建订阅）：恢复“未开启/已授权未订阅”
+      // 状态并显示可读错误，让“开启浏览器提醒”按钮直接可重试；已经拿到订阅但登记失败时才进入 error
+      // （此时 UI 提供“重试同步 / 关闭本机提醒”），不假装成功。
+      setState(subscriptionRef.current ? 'error' : permissionState())
       setError(message)
       return { ok: false, message }
     } finally {
