@@ -19,7 +19,23 @@ def test_health_check() -> None:
     response = client.get("/api/v1/health")
 
     assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
+    body = response.json()
+    assert body["status"] == "ok"
+    # Effective provider mode only; the key itself is never exposed.
+    assert body["providerMode"] in {"rule", "openai"}
+    assert set(body) == {"status", "providerMode"}
+
+
+def test_health_check_reports_effective_provider_mode(monkeypatch) -> None:
+    from app.api.routes import health as health_module
+
+    for mode in ("rule", "openai"):
+        monkeypatch.setattr(
+            health_module, "detect_provider_mode", lambda _settings=None, _mode=mode: _mode
+        )
+        response = client.get("/api/v1/health")
+        assert response.status_code == 200
+        assert response.json() == {"status": "ok", "providerMode": mode}
 
 
 def test_database_health_check() -> None:

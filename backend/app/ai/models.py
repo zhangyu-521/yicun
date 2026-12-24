@@ -74,7 +74,12 @@ class ProviderHTTPError(ProviderError):
 
     code = "AI_PROVIDER_HTTP_ERROR"
 
-    def __init__(self, message: str, *, status_code: int, retryable: bool = False) -> None:
+    def __init__(
+        self, message: str, *, status_code: int, retryable: bool | None = None
+    ) -> None:
+        # ``None`` keeps the subclass's class-level retryable flag, so
+        # ProviderRateLimitError (retryable=True) is not accidentally reset to
+        # the base HTTP error's non-retryable default.
         super().__init__(message, status_code=status_code, retryable=retryable)
 
 
@@ -324,12 +329,17 @@ class ModelTurn:
     Either ``text`` or ``tool_calls`` (usually both together are allowed) is
     present.  ``raw`` keeps the provider response for local debugging only and
     must never be persisted or shown to the user.
+
+    ``usage`` holds only whitelisted numeric token counters extracted from the
+    provider response (for example ``prompt_tokens`` / ``completion_tokens`` /
+    ``total_tokens``).  It never carries raw response text and is safe to log.
     """
 
     text: str = ""
     tool_calls: list[ToolCall] = field(default_factory=list)
     finish_reason: str | None = None
     raw: Any = field(default=None, repr=False, compare=False)
+    usage: dict[str, int] | None = None
 
     def __post_init__(self) -> None:
         if self.text is None:

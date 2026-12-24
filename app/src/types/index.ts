@@ -193,6 +193,21 @@ export interface NotificationFeed {
   unreadCount: number
 }
 
+/** GET /api/v1/push/config 的 data。未启用/配置不完整时 enabled=false、publicKey=null。 */
+export interface PushConfig {
+  enabled: boolean
+  publicKey: string | null
+}
+
+/** POST /api/v1/push/subscriptions 的请求体（camelCase，与后端契约一致）。 */
+export interface PushSubscriptionPayload {
+  endpoint: string
+  p256dh: string
+  auth: string
+  /** 订阅过期时间（ISO8601）；浏览器未给出时为 null。 */
+  expiresAt?: string | null
+}
+
 export interface RecordMetricFull {
   key: string
   label?: string

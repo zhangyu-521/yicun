@@ -49,6 +49,9 @@ export default defineConfig({
         ],
       },
       workbox: {
+        // 在 Workbox 生成的 sw.js 中加载 public/push-sw.js（push / notificationclick）。
+        // 该脚本不注册 fetch 处理器，不缓存 API；precache 与 NetworkOnly 行为保持不变。
+        importScripts: ['push-sw.js'],
         // 只缓存应用壳与静态资源；需鉴权的 API 响应不进 Service Worker 缓存，避免跨账号回放。
         navigateFallback: 'index.html',
         navigateFallbackDenylist: [/^\/api\//],

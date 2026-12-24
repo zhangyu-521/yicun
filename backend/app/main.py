@@ -4,6 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 
+from app.ai.factory import warn_if_rule_provider_in_production
 from app.api.routes.assistant_actions import router as assistant_actions_router
 from app.api.routes.auth import router as auth_router
 from app.api.routes.chat import router as chat_router
@@ -25,6 +26,7 @@ settings = get_settings()
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
+    warn_if_rule_provider_in_production(settings)
     yield
 
 

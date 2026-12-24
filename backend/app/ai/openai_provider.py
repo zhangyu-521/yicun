@@ -42,6 +42,33 @@ DEFAULT_TIMEOUT_SECONDS = 30.0
 
 _URL_OPEN = Callable[..., Any]
 
+# Only these numeric counters are copied out of the provider ``usage`` object;
+# arbitrary extra fields are ignored so nothing sensitive can leak into logs.
+_USAGE_INT_FIELDS = (
+    "prompt_tokens",
+    "completion_tokens",
+    "total_tokens",
+    "prompt_cache_hit_tokens",
+    "prompt_cache_miss_tokens",
+)
+
+
+def _parse_usage(value: Any) -> dict[str, int] | None:
+    """Return whitelisted non-negative integer usage counters, else ``None``."""
+    if not isinstance(value, Mapping):
+        return None
+    usage: dict[str, int] = {}
+    for key in _USAGE_INT_FIELDS:
+        item = value.get(key)
+        if isinstance(item, int) and not isinstance(item, bool) and item >= 0:
+            usage[key] = item
+    details = value.get("completion_tokens_details")
+    if isinstance(details, Mapping):
+        reasoning = details.get("reasoning_tokens")
+        if isinstance(reasoning, int) and not isinstance(reasoning, bool) and reasoning >= 0:
+            usage["reasoning_tokens"] = reasoning
+    return usage or None
+
 
 def _env_value(env: Mapping[str, str], *names: str) -> str | None:
     for name in names:
@@ -195,10 +222,13 @@ class OpenAICompatibleProvider:
             ) from None
         raise ProviderHTTPError(f"模型服务拒绝了请求（HTTP {status}）", status_code=status) from None
 
-    def _call_transport(self, request: urllib.request.Request) -> Any:
+    def _call_transport(
+        self, request: urllib.request.Request, *, timeout: float | None = None
+    ) -> Any:
         opener = self._opener or urllib.request.urlopen
+        effective_timeout = self.timeout if timeout is None else timeout
         try:
-            return opener(request, timeout=self.timeout)
+            return opener(request, timeout=effective_timeout)
         except ProviderError:
             raise
         except urllib.error.HTTPError as exc:
@@ -311,6 +341,7 @@ class OpenAICompatibleProvider:
             tool_calls=calls,
             finish_reason=finish_reason,
             raw=data,
+            usage=_parse_usage(data.get("usage")),
         )
 
     def generate(
@@ -318,6 +349,7 @@ class OpenAICompatibleProvider:
         messages: Sequence[ModelMessage | Mapping[str, Any]],
         tools: Sequence[ToolSpec | Mapping[str, Any]] | None = None,
         context: ModelContext | Mapping[str, Any] | None = None,
+        timeout: float | None = None,
     ) -> ModelTurn:
         """POST one Chat Completions request and return a normalized turn.
 
@@ -325,12 +357,25 @@ class OpenAICompatibleProvider:
         anchor is supplied to the real model as a system message by the chat
         orchestration layer.  Raises :class:`ProviderError` subclasses for
         missing credentials, HTTP errors, timeouts and malformed bodies.
+
+        ``timeout`` optionally caps this single call's connect/read timeout.  It
+        can only make the call shorter than the configured ``self.timeout``;
+        the chat layer passes its remaining total deadline budget here.
         """
 
         if not self.api_key:
             raise ProviderConfigurationError(
                 "未配置模型服务密钥，请配置 LLM_API_KEY 或使用本地规则引擎"
             )
+        effective_timeout = self.timeout
+        if timeout is not None:
+            try:
+                parsed_timeout = float(timeout)
+            except (TypeError, ValueError):
+                raise ProviderConfigurationError("模型服务超时配置无效") from None
+            if not math.isfinite(parsed_timeout) or parsed_timeout <= 0:
+                raise ProviderConfigurationError("模型服务超时配置无效")
+            effective_timeout = min(self.timeout, parsed_timeout)
         payload = self._build_payload(messages, tools)
         try:
             body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -343,7 +388,7 @@ class OpenAICompatibleProvider:
             "User-Agent": "yicun-backend/1.0",
         }
         request = urllib.request.Request(self.endpoint, data=body, headers=headers, method="POST")
-        response = self._call_transport(request)
+        response = self._call_transport(request, timeout=effective_timeout)
         text = self._read_response(response)
         return self._parse_completion(text)
 

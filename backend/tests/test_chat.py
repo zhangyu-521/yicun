@@ -329,11 +329,14 @@ def test_provider_tool_loop_reconstructs_messages_and_persists(database):
     assert not any(m.tool_calls for m in third.requests[0]["messages"])
 
 
-def test_final_provider_failure_after_successful_write_keeps_fact_and_block(database):
+def test_final_provider_failure_after_successful_write_keeps_fact_and_block(database, monkeypatch):
+    monkeypatch.setattr(chat_service, "PROVIDER_RETRY_BACKOFF_SECONDS", 0.01)
     db = _prepare(database)
     scripted = ScriptedProvider(
         [
             ModelTurn(tool_calls=[ToolCall(id="call-1", name="create_record", arguments=_create_args())]),
+            ProviderConnectionError("secret upstream key sk-live-should-not-leak"),
+            # A retryable failure is retried exactly once; the retry fails too.
             ProviderConnectionError("secret upstream key sk-live-should-not-leak"),
         ]
     )
@@ -351,11 +354,18 @@ def test_final_provider_failure_after_successful_write_keeps_fact_and_block(data
     assert db.scalar(select(func.count()).select_from(AssistantBlock)) == 1
     stored = db.get(ChatMessage, assistant["id"])
     assert stored.status == "completed" and "sk-live" not in stored.content
+    assert len(scripted.requests) == 3
 
 
-def test_provider_failure_or_empty_without_success_marks_failed(database):
+def test_provider_failure_or_empty_without_success_marks_failed(database, monkeypatch):
+    monkeypatch.setattr(chat_service, "PROVIDER_RETRY_BACKOFF_SECONDS", 0.01)
     db = _prepare(database)
-    scripted = ScriptedProvider([ProviderConnectionError("raw secret sk-fail")])
+    scripted = ScriptedProvider(
+        [
+            ProviderConnectionError("raw secret sk-fail"),
+            ProviderConnectionError("raw secret sk-fail"),
+        ]
+    )
     data = chat_service.send_chat_message(
         db, "user-1", "你好", "client-fail-1", provider=scripted, now=UTC_NOW
     )
@@ -364,17 +374,40 @@ def test_provider_failure_or_empty_without_success_marks_failed(database):
     assert assistant["text"] == chat_service.FAILED_TEXT
     assert assistant["blocks"] == []
     assert "sk-fail" not in str(data)
-    assert len(scripted.requests) == 1
+    # A retryable provider failure is retried once, then stored as failed.
+    assert len(scripted.requests) == 2
     assert db.scalar(select(func.count()).select_from(ToolExecution)) == 0
     assert db.scalar(select(func.count()).select_from(ChatMessage)) == 2
     stored = db.get(ChatMessage, assistant["id"])
     assert stored.status == "failed" and stored.content == chat_service.FAILED_TEXT
-    # Replaying the same client id returns the stored failure, no regeneration.
+    # A failed reply with no blocks/successful writes is retryable: the same
+    # client id reuses the same user + assistant rows and regenerates in place.
+    retry_provider = ScriptedProvider([ModelTurn(text="这次成功了")])
     replay = chat_service.send_chat_message(
-        db, "user-1", "你好", "client-fail-1", provider=ScriptedProvider([ModelTurn(text="不该生成")]), now=UTC_NOW
+        db, "user-1", "你好", "client-fail-1", provider=retry_provider, now=UTC_NOW
     )
-    assert replay["assistantMessage"]["status"] == "failed"
-    assert len(scripted.requests) == 1
+    assert replay["assistantMessage"]["status"] == "completed"
+    assert replay["assistantMessage"]["id"] == assistant["id"]
+    assert replay["assistantMessage"]["text"] == "这次成功了"
+    assert replay["assistantMessage"]["blocks"] == []
+    assert len(retry_provider.requests) == 1
+    assert db.scalar(select(func.count()).select_from(ChatMessage)) == 2
+    assert db.scalar(select(func.count()).select_from(ToolExecution)) == 0
+    stored = db.get(ChatMessage, assistant["id"])
+    assert stored.status == "completed" and stored.content == "这次成功了"
+    # Replaying a completed reply returns it as stored and never regenerates.
+    completed_replay_provider = ScriptedProvider([ModelTurn(text="不该生成")])
+    again = chat_service.send_chat_message(
+        db,
+        "user-1",
+        "你好",
+        "client-fail-1",
+        provider=completed_replay_provider,
+        now=UTC_NOW + timedelta(minutes=1),
+    )
+    assert again["assistantMessage"]["status"] == "completed"
+    assert again["assistantMessage"]["text"] == "这次成功了"
+    assert completed_replay_provider.requests == []
 
     empty_provider = ScriptedProvider([ModelTurn(text="  ")])
     empty = chat_service.send_chat_message(

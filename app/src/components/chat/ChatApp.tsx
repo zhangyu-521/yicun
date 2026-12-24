@@ -22,6 +22,7 @@ import { toast } from 'sonner'
 import { useAuth } from '@/store/AuthContext'
 import { useChat } from '@/hooks/useChat'
 import { useNotifications } from '@/hooks/useNotifications'
+import { usePushNotifications } from '@/hooks/usePushNotifications'
 import { AuthDialog } from '@/components/AuthDialog'
 import { Composer } from '@/components/chat/Composer'
 import { MessageItem } from '@/components/chat/MessageItem'
@@ -98,9 +99,13 @@ function ChatWorkspace({ session, pendingIntent, onConsumePending, onRequestAuth
   const token = session?.token ?? null
   const chat = useChat(token)
   const notifications = useNotifications(token)
+  const push = usePushNotifications(token)
+  const refreshNotifications = notifications.refresh
+  const refreshPush = push.refresh
 
   const [draft, setDraft] = useState('')
   const [sheetOpen, setSheetOpen] = useState(false)
+  const [loggingOut, setLoggingOut] = useState(false)
   const [reminderEditing, setReminderEditing] = useState<ReminderBlockModel | null>(null)
   const [undoRequest, setUndoRequest] = useState<UndoRequest | null>(null)
   const [undoBusy, setUndoBusy] = useState(false)
@@ -339,7 +344,43 @@ function ChatWorkspace({ session, pendingIntent, onConsumePending, onRequestAuth
     if (!accepted) forceScrollRef.current = false
   }
 
-  function handleLogout() {
+  // Service Worker 在 notificationclick 里聚焦已有窗口后 postMessage；这里打开通知面板并刷新。
+  // 只承诺“回到通知列表”，不承诺精确定位到某条聊天消息。
+  useEffect(() => {
+    if (!token) return
+    const container = typeof navigator !== 'undefined' ? navigator.serviceWorker : undefined
+    if (!container || typeof container.addEventListener !== 'function') return
+    const onServiceWorkerMessage = (event: MessageEvent) => {
+      const data: unknown = event.data
+      if (!isRecord(data) || typeof data.type !== 'string') return
+      if (data.type === 'yicun:notification-click') {
+        setSheetOpen(true)
+        void refreshNotifications()
+        void refreshPush()
+      } else if (data.type === 'yicun:push-subscription-change') {
+        // 浏览器轮换了 push subscription：重新读取并同步到当前账号。
+        void refreshPush()
+      }
+    }
+    container.addEventListener('message', onServiceWorkerMessage)
+    return () => container.removeEventListener('message', onServiceWorkerMessage)
+  }, [token, refreshNotifications, refreshPush])
+
+  async function handleLogout() {
+    if (loggingOut) return
+    setLoggingOut(true)
+    try {
+      // 显式退出：在清 token 前 best-effort 退订（本机退订 + DELETE endpoint）。
+      // 最多等 2.5 秒，避免网络慢时把用户卡在登录态；超时后请求仍会用已捕获的 token 继续。
+      // 401 过期/自动登出不走这里，本地 subscription 会保留，下次登录重新同步。
+      const pending = push.unsubscribe({ silent: true }).catch(() => ({ ok: false as const }))
+      const timeout = new Promise<{ ok: boolean }>((resolve) => {
+        window.setTimeout(() => resolve({ ok: false }), 2_500)
+      })
+      await Promise.race([pending, timeout])
+    } finally {
+      setLoggingOut(false)
+    }
     logout()
     toast.success('已退出登录。')
   }
@@ -407,6 +448,7 @@ function ChatWorkspace({ session, pendingIntent, onConsumePending, onRequestAuth
                   onClick={() => {
                     setSheetOpen(true)
                     void notifications.refresh()
+                    void push.refresh()
                   }}
                   aria-label={unreadCount > 0 ? `通知，${unreadCount} 条未读` : '通知，没有未读'}
                   aria-haspopup="dialog"
@@ -434,10 +476,12 @@ function ChatWorkspace({ session, pendingIntent, onConsumePending, onRequestAuth
                 </span>
                 <button
                   type="button"
-                  onClick={handleLogout}
+                  onClick={() => { void handleLogout() }}
+                  disabled={loggingOut}
+                  aria-busy={loggingOut || undefined}
                   aria-label="退出登录"
                   title="退出登录"
-                  className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-full px-2 text-[13px] font-medium text-[var(--ink-600)] transition-colors hover:bg-[var(--nav-hover)] hover:text-[var(--danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] sm:px-2.5"
+                  className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-full px-2 text-[13px] font-medium text-[var(--ink-600)] transition-colors hover:bg-[var(--nav-hover)] hover:text-[var(--danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:pointer-events-none disabled:opacity-50 sm:px-2.5"
                 >
                   <LogOut className="size-4" aria-hidden="true" />
                   <span>退出</span>
@@ -612,6 +656,7 @@ function ChatWorkspace({ session, pendingIntent, onConsumePending, onRequestAuth
           onRefresh={notifications.refresh}
           onRead={notifications.markRead}
           onOpenNotification={handleOpenNotification}
+          push={push}
         />
       )}
 

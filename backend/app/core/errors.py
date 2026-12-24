@@ -1,7 +1,12 @@
+import logging
+import traceback
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+
+logger = logging.getLogger(__name__)
 
 
 class APIError(Exception):
@@ -101,5 +106,15 @@ def install_error_handlers(app: FastAPI) -> None:
         )
 
     @app.exception_handler(Exception)
-    async def handle_unexpected_error(_request: Request, _exc: Exception) -> JSONResponse:
+    async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+        # Deliberately log only the exception class and stack frames: exception
+        # messages may embed SQL parameters or upstream data, and the request
+        # body/headers must never be written to logs.
+        logger.error(
+            "unhandled error method=%s path=%s error_class=%s\n%s",
+            request.method,
+            request.url.path,
+            type(exc).__name__,
+            "".join(traceback.format_tb(exc.__traceback__)),
+        )
         return error_response(500, "INTERNAL_ERROR", "服务器内部错误")

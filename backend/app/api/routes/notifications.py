@@ -51,6 +51,19 @@ class PushSubscriptionInput(BaseModel):
     expires_at: datetime | None = None
 
 
+class PushUnsubscribeInput(BaseModel):
+    """Unsubscribe by endpoint; legacy full subscription payloads still work."""
+
+    model_config = ConfigDict(
+        extra="forbid", alias_generator=to_camel, populate_by_name=True
+    )
+
+    endpoint: str
+    p256dh: str | None = None
+    auth: str | None = None
+    expires_at: datetime | None = None
+
+
 @router.get("")
 def get_notifications(
     db: DBDependency,
@@ -133,15 +146,22 @@ def subscribe_push(
         endpoint=payload.endpoint,
         p256dh=payload.p256dh,
         auth=payload.auth,
-        expires_at=payload.expires_at.replace(tzinfo=None) if payload.expires_at and payload.expires_at.tzinfo else payload.expires_at,
+        expires_at=payload.expires_at,
     )
     db.commit()
     return {"data": {"subscribed": True}}
 
 
+@push_router.get("/config")
+def get_push_config(user_id: UserDependency) -> dict[str, Any]:
+    """Whether this deployment can accept browser push subscriptions."""
+    del user_id  # authentication only; key material is public, never secret
+    return {"data": service.push_public_config()}
+
+
 @push_router.delete("/subscriptions")
 def unsubscribe_push(
-    payload: PushSubscriptionInput,
+    payload: PushUnsubscribeInput,
     db: DBDependency,
     user_id: UserDependency,
 ) -> dict[str, Any]:

@@ -1,3 +1,6 @@
+import json
+import logging
+
 from app.ai import (
     ModelContext,
     ModelMessage,
@@ -5,6 +8,10 @@ from app.ai import (
     RuleBasedProvider,
     ToolCall,
     create_provider,
+)
+from app.ai.factory import (
+    detect_provider_mode,
+    warn_if_rule_provider_in_production,
 )
 
 CTX = ModelContext(
@@ -122,3 +129,103 @@ def test_provider_factory_uses_rules_without_key_and_openai_with_key() -> None:
     assert provider.model == "demo-model"
     assert "test-secret" not in repr(provider)
     assert isinstance(create_provider(env={"LLM_PROVIDER": "rule", "LLM_API_KEY": "x"}), RuleBasedProvider)
+
+
+class _FakeResponse:
+    def __init__(self, payload: dict) -> None:
+        self._body = json.dumps(payload).encode("utf-8")
+
+    def read(self) -> bytes:
+        return self._body
+
+    def close(self) -> None:
+        return None
+
+
+def test_openai_provider_caps_timeout_to_remaining_budget_and_extracts_usage() -> None:
+    seen: list[float] = []
+
+    def opener(request, timeout=None):
+        seen.append(timeout)
+        return _FakeResponse(
+            {
+                "choices": [
+                    {"message": {"role": "assistant", "content": "你好"}, "finish_reason": "stop"}
+                ],
+                "usage": {
+                    "prompt_tokens": 12,
+                    "completion_tokens": 3,
+                    "total_tokens": 15,
+                    "prompt_cache_hit_tokens": 4,
+                    "prompt_cache_miss_tokens": 8,
+                    "secret": "sk-should-not-enter-usage",
+                },
+            }
+        )
+
+    provider = OpenAICompatibleProvider(
+        api_key="test-secret",
+        base_url="http://example.invalid/v1",
+        model="demo",
+        timeout=30.0,
+        env={},
+        opener=opener,
+    )
+    messages = [ModelMessage(role="user", content="hi")]
+
+    turn = provider.generate(messages, timeout=0.25)
+    assert seen[-1] == 0.25
+    assert turn.text == "你好"
+    # Only whitelisted numeric counters are kept; arbitrary fields are dropped.
+    assert turn.usage == {
+        "prompt_tokens": 12,
+        "completion_tokens": 3,
+        "total_tokens": 15,
+        "prompt_cache_hit_tokens": 4,
+        "prompt_cache_miss_tokens": 8,
+    }
+    assert "sk-should-not-enter-usage" not in repr(turn.usage)
+
+    # A generous remaining budget never raises the configured socket timeout.
+    provider.generate(messages, timeout=120)
+    assert seen[-1] == 30.0
+    # Without an override the configured timeout is used unchanged.
+    provider.generate(messages)
+    assert seen[-1] == 30.0
+
+
+def test_provider_mode_detection_mirrors_factory_without_exposing_key() -> None:
+    assert detect_provider_mode(env={}) == "rule"
+    assert detect_provider_mode(env={"LLM_API_KEY": "secret-x"}) == "openai"
+    assert detect_provider_mode(env={"LLM_PROVIDER": "rule", "LLM_API_KEY": "secret-x"}) == "rule"
+    # openai is only effective when a key is actually configured.
+    assert detect_provider_mode(env={"LLM_PROVIDER": "openai"}) == "rule"
+
+
+def test_rule_provider_warning_only_in_production(caplog) -> None:
+    with caplog.at_level(logging.WARNING, logger="app.ai.factory"):
+        # No marker at all: err on the side of warning, because the production
+        # env file is not required to set an environment variable.
+        assert warn_if_rule_provider_in_production(env={}) is True
+        assert "provider mode=rule" in caplog.text
+        assert "LLM_API_KEY" in caplog.text
+        caplog.clear()
+        assert warn_if_rule_provider_in_production(env={"APP_ENV": "development"}) is False
+        assert warn_if_rule_provider_in_production(env={"APP_ENV": "test"}) is False
+        assert caplog.text == ""
+        assert warn_if_rule_provider_in_production(env={"APP_ENV": "production"}) is True
+        assert "provider mode=rule" in caplog.text
+        caplog.clear()
+        assert (
+            warn_if_rule_provider_in_production(
+                env={"APP_ENV": "production", "LLM_API_KEY": "secret-x"}
+            )
+            is False
+        )
+        assert (
+            warn_if_rule_provider_in_production(
+                env={"APP_ENV": "production", "LLM_PROVIDER": "rule", "LLM_API_KEY": "secret-x"}
+            )
+            is True
+        )
+        assert "secret-x" not in caplog.text

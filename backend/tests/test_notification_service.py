@@ -14,6 +14,7 @@ from app.models import user as _user  # noqa: F401
 from app.models.notifications import Notification, UserSetting
 from app.models.user import User
 from app.services import notifications as service
+from push_helpers import enable_push
 
 NOW = datetime(2026, 12, 22, 12, 0, 0)  # 20:00 in Asia/Shanghai
 
@@ -255,7 +256,10 @@ def test_false_quiet_window_wrap_around() -> None:
     assert not service._in_quiet_hours(datetime(2026, 12, 23, 21, 59, tzinfo=tz), setting)
 
 
-def test_push_subscription_registration_never_conflicts_across_accounts(db: Session) -> None:
+def test_push_subscription_registration_never_conflicts_across_accounts(
+    db: Session, monkeypatch
+) -> None:
+    enable_push(monkeypatch)
     row = service.register_push_subscription(
         db,
         "user-a",

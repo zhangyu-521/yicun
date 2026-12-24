@@ -9,16 +9,20 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import os
+import re
 from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
+from urllib.parse import quote, urlparse
 from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from app.core.config import Settings
+from app.core.config import get_settings as get_app_settings
+from app.core.config import load_vapid, web_push_readiness
 from app.core.errors import APIError
 from app.models.notifications import (
     Notification,
@@ -33,6 +37,19 @@ MAX_SCHEDULED_PER_USER = 50
 DEFAULT_MAX_ATTEMPTS = 5
 CLAIM_LEASE_SECONDS = 180
 STATUSES = ("scheduled", "sent", "read", "cancelled", "failed")
+
+# Web Push payload limits. These are deliberately much stricter than the 4KB
+# push-service limit: lock-screen previews should never carry full reminder
+# bodies or any structured/data content. The hard byte cap is a final guard.
+PUSH_TITLE_MAX_CHARS = 80
+PUSH_TITLE_MAX_BYTES = 240
+PUSH_BODY_MAX_CHARS = 160
+PUSH_BODY_MAX_BYTES = 480
+MAX_PUSH_PAYLOAD_BYTES = 3072
+PUSH_FALLBACK_TITLE = "一寸提醒"
+PUSH_FALLBACK_BODY = "你设置的一寸提醒到时间了。"
+PUSH_HIDDEN_TITLE = "一寸提醒"
+PUSH_HIDDEN_BODY = "你有一条新的提醒，点击查看。"
 
 
 def utc_now() -> datetime:
@@ -354,6 +371,26 @@ def get_notification(db: Session, user_id: str, notification_id: str) -> Notific
     return notification
 
 
+def _get_notification_for_update(
+    db: Session, user_id: str, notification_id: str
+) -> Notification | None:
+    """Lock and re-read a notification, bypassing stale identity-map state.
+
+    The row lock is held until the caller commits or rolls back. Cancel/edit
+    paths use this so a worker delivering concurrently either sees the change
+    before sending or the user sees the already-delivered terminal state.
+    """
+    return db.scalar(
+        select(Notification)
+        .where(
+            Notification.id == notification_id,
+            Notification.user_id == user_id,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+
 def cancel_notification(
     db: Session,
     user_id: str,
@@ -363,7 +400,9 @@ def cancel_notification(
     now: datetime | None = None,
 ) -> Notification:
     now = now or utc_now()
-    notification = get_notification(db, user_id, notification_id)
+    notification = _get_notification_for_update(db, user_id, notification_id)
+    if notification is None:
+        raise APIError(404, "NOTIFICATION_NOT_FOUND", "提醒不存在")
     if notification.status == "cancelled":
         return notification
     if notification.status != "scheduled":
@@ -405,7 +444,9 @@ def update_notification(
     now: datetime | None = None,
 ) -> tuple[Notification, bool]:
     now = now or utc_now()
-    notification = get_notification(db, user_id, notification_id)
+    notification = _get_notification_for_update(db, user_id, notification_id)
+    if notification is None:
+        raise APIError(404, "NOTIFICATION_NOT_FOUND", "提醒不存在")
     if notification.status != "scheduled":
         raise APIError(
             409,
@@ -503,26 +544,120 @@ def mark_notification_read(
     return notification
 
 
-def subscription_payload(notification: Notification) -> dict[str, Any]:
+def push_public_config(settings: Settings | None = None) -> dict[str, Any]:
+    """Public, non-secret Web Push status for the authenticated config endpoint."""
+    settings = settings or get_app_settings()
+    enabled, public_key, _reason = web_push_readiness(settings)
+    return {"enabled": enabled, "publicKey": public_key if enabled else None}
+
+
+def push_health_status(settings: Settings | None = None) -> dict[str, Any]:
+    """Safe operational status (no keys) for health/observability wiring."""
+    settings = settings or get_app_settings()
+    enabled, _public_key, reason = web_push_readiness(settings)
+    return {"enabled": enabled, "reason": reason}
+
+
+def _to_utc_naive(value: datetime | None) -> datetime | None:
+    """Normalize an API supplied timestamp to the UTC-naive convention."""
+    if value is None:
+        return None
+    if value.tzinfo is not None:
+        return value.astimezone(UTC).replace(tzinfo=None)
+    return value
+
+
+def _clip_push_text(value: str, *, max_chars: int, max_bytes: int) -> str:
+    """Collapse whitespace and truncate by both code points and UTF-8 bytes."""
+    text = re.sub(r"\s+", " ", value or "").strip()
+    if len(text) <= max_chars and len(text.encode("utf-8")) <= max_bytes:
+        return text
+    ellipsis = "…"
+    ellipsis_bytes = len(ellipsis.encode("utf-8"))
+    char_budget = max(0, max_chars - 1)
+    byte_budget = max(0, max_bytes - ellipsis_bytes)
+    kept: list[str] = []
+    used_chars = 0
+    used_bytes = 0
+    for char in text:
+        size = len(char.encode("utf-8"))
+        if used_chars + 1 > char_budget or used_bytes + size > byte_budget:
+            break
+        kept.append(char)
+        used_chars += 1
+        used_bytes += size
+    shortened = "".join(kept).rstrip()
+    return f"{shortened}{ellipsis}" if shortened else ellipsis
+
+
+def subscription_payload(
+    notification: Notification, *, settings: Settings | None = None
+) -> dict[str, Any]:
+    """Build the small, privacy-safe Web Push payload for one notification.
+
+    Only a truncated preview plus routing identifiers is sent. Structured blocks,
+    source message ids, full bodies and any credentials never leave the server.
+    """
+    settings = settings or get_app_settings()
+    if settings.web_push_include_content:
+        title_source = notification.title.strip() or PUSH_FALLBACK_TITLE
+        body_source = notification.body.strip() or PUSH_FALLBACK_BODY
+    else:
+        title_source = PUSH_HIDDEN_TITLE
+        body_source = PUSH_HIDDEN_BODY
+    title = _clip_push_text(
+        title_source, max_chars=PUSH_TITLE_MAX_CHARS, max_bytes=PUSH_TITLE_MAX_BYTES
+    )
+    body = _clip_push_text(
+        body_source, max_chars=PUSH_BODY_MAX_CHARS, max_bytes=PUSH_BODY_MAX_BYTES
+    )
+    encoded_id = quote(notification.id, safe="")
+    url = f"/?notificationId={encoded_id}"
     return {
-        "title": notification.title,
-        "body": notification.body or "你设置的一寸提醒到时间了。",
-        "url": "/",
+        "title": title,
+        "body": body,
+        "url": url,
         "tag": f"yicun-notification-{notification.id}",
-        "data": {"notificationId": notification.id},
+        "notificationId": notification.id,
+        "data": {"notificationId": notification.id, "url": url},
     }
 
 
-def _send_web_push(subscription: UserPushSubscription, payload: dict[str, Any]) -> tuple[bool, str]:
-    """Best-effort optional Web Push. Missing config/dependency is not fatal."""
-    private_key = os.getenv("VAPID_PRIVATE_KEY", "").strip()
-    subject = os.getenv("VAPID_SUBJECT", "").strip() or "mailto:admin@example.com"
-    if not private_key:
-        return False, "push_not_configured"
+def _web_push_status(exc: Exception) -> int | None:
+    status = getattr(exc, "status_code", None)
+    if status is None:
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+    return status if isinstance(status, int) else None
+
+
+def _send_web_push(
+    subscription: UserPushSubscription, payload: dict[str, Any]
+) -> tuple[bool, str]:
+    """Best-effort optional Web Push. Missing config/dependency is not fatal.
+
+    Failure details are short, non-sensitive codes only: endpoints, keys and
+    push-service response bodies are never logged or persisted.
+    """
+    settings = get_app_settings()
+    enabled, _public_key, reason = web_push_readiness(settings)
+    if not enabled:
+        return False, reason or "push_not_configured"
     try:
-        from pywebpush import WebPushException, webpush  # type: ignore[import-not-found]
+        data = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    except (TypeError, ValueError):
+        return False, "push_payload_invalid"
+    if len(data.encode("utf-8")) > MAX_PUSH_PAYLOAD_BYTES:
+        return False, "push_payload_too_large"
+    try:
+        from pywebpush import webpush  # type: ignore[import-not-found]
     except ImportError:
         return False, "push_dependency_unavailable"
+    try:
+        vapid = load_vapid(settings.vapid_private_key)
+    except Exception:
+        return False, "push_invalid_vapid_key"
+    # pywebpush mutates the claims dict (aud/exp), so always pass a fresh one.
+    claims = {"sub": settings.vapid_subject.strip()}
     try:
         webpush(
             subscription_info={
@@ -532,17 +667,53 @@ def _send_web_push(subscription: UserPushSubscription, payload: dict[str, Any]) 
                     "auth": subscription.auth_secret,
                 },
             },
-            data=json.dumps(payload, ensure_ascii=False),
-            vapid_private_key=private_key,
-            vapid_claims={"sub": subject},
-            timeout=10,
+            data=data,
+            vapid_private_key=vapid,
+            vapid_claims=claims,
+            ttl=settings.web_push_ttl_seconds,
+            timeout=settings.web_push_timeout_seconds,
         )
         return True, "delivered"
-    except Exception as exc:  # don't leak endpoint/keys into logs
-        status = getattr(getattr(exc, "response", None), "status_code", None)
-        if status in (404, 410, 403):
+    except Exception as exc:
+        status = _web_push_status(exc)
+        if status in (404, 410):
+            # Only an explicitly gone endpoint is deactivated. 401/403/429/5xx
+            # can be transient or operator misconfiguration and must not wipe
+            # otherwise valid subscriptions.
             subscription.is_active = False
+            subscription.updated_at = utc_now()
+            return False, "subscription_gone"
+        if status == 401:
+            return False, "push_unauthorized"
+        if status == 403:
+            return False, "push_forbidden"
+        if status == 429:
+            return False, "push_rate_limited"
+        if status is not None and 500 <= status <= 599:
+            return False, f"push_server_error:{status}"
+        if status is not None:
+            return False, f"push_http_error:{status}"
         return False, f"push_failed:{type(exc).__name__}"[:80]
+
+
+def _active_push_subscriptions(
+    db: Session, user_id: str, *, now: datetime
+) -> list[UserPushSubscription]:
+    return list(
+        db.scalars(
+            select(UserPushSubscription)
+            .where(
+                UserPushSubscription.user_id == user_id,
+                UserPushSubscription.is_active.is_(True),
+                or_(
+                    UserPushSubscription.expires_at.is_(None),
+                    UserPushSubscription.expires_at > now,
+                ),
+            )
+            .order_by(UserPushSubscription.created_at, UserPushSubscription.id)
+            .with_for_update()
+        )
+    )
 
 
 def register_push_subscription(
@@ -553,22 +724,74 @@ def register_push_subscription(
     p256dh: str,
     auth: str,
     expires_at: datetime | None = None,
+    now: datetime | None = None,
 ) -> UserPushSubscription:
-    """Register or reactivate a browser push endpoint; never returned to the model."""
+    """Register or reactivate a browser push endpoint; never returned to the model.
+
+    Registration is refused while Web Push is not fully configured so the DB
+    never accumulates subscriptions that can never receive a push.
+    """
+    settings = get_app_settings()
+    enabled, _public_key, _reason = web_push_readiness(settings)
+    if not enabled:
+        raise APIError(
+            503,
+            "PUSH_NOT_CONFIGURED",
+            "Web Push 尚未启用，暂时无法登记推送订阅。",
+        )
+    now = now or utc_now()
     endpoint = (endpoint or "").strip()
     p256dh = (p256dh or "").strip()
     auth = (auth or "").strip()
-    if not endpoint.startswith("https://") or len(endpoint) > 2048:
+    parsed = urlparse(endpoint)
+    if (
+        not endpoint.startswith("https://")
+        or len(endpoint) > 2048
+        or parsed.scheme != "https"
+        or not parsed.netloc
+    ):
         raise APIError(400, "VALIDATION_ERROR", "推送订阅地址无效", {"endpoint": "请使用 HTTPS 推送地址"})
     if not p256dh or len(p256dh) > 255 or not auth or len(auth) > 255:
         raise APIError(400, "VALIDATION_ERROR", "推送订阅密钥无效")
+    expires = _to_utc_naive(expires_at)
+    if expires is not None and expires <= now:
+        raise APIError(
+            400,
+            "VALIDATION_ERROR",
+            "推送订阅过期时间无效",
+            {"expiresAt": "过期时间需要晚于当前时间"},
+        )
     digest = hashlib.sha256(endpoint.encode("utf-8")).hexdigest()
     row = db.scalar(select(UserPushSubscription).where(UserPushSubscription.endpoint_hash == digest))
     if row is not None and row.user_id != user_id:
         # An endpoint belongs to one browser installation. Do not let a different
         # account silently take over the subscription.
         raise APIError(409, "PUSH_ENDPOINT_CONFLICT", "该浏览器推送订阅已被其他账号使用，请重新订阅。")
-    now = utc_now()
+
+    active_rows = list(
+        db.scalars(
+            select(UserPushSubscription)
+            .where(
+                UserPushSubscription.user_id == user_id,
+                UserPushSubscription.is_active.is_(True),
+            )
+            .with_for_update()
+        )
+    )
+    for stale in active_rows:
+        if stale.expires_at is not None and stale.expires_at <= now:
+            stale.is_active = False
+            stale.updated_at = now
+    active_rows = [item for item in active_rows if item.is_active]
+    limit = max(1, min(int(settings.web_push_max_subscriptions_per_user), 50))
+    already_active = row is not None and row.is_active and row in active_rows
+    if not already_active and len(active_rows) >= limit:
+        raise APIError(
+            409,
+            "PUSH_SUBSCRIPTION_LIMIT",
+            f"推送订阅数量已达上限（{limit} 个），请先在旧设备上关闭通知后再试。",
+        )
+
     if row is None:
         row = UserPushSubscription(
             user_id=user_id,
@@ -576,7 +799,7 @@ def register_push_subscription(
             endpoint_hash=digest,
             p256dh_key=p256dh,
             auth_secret=auth,
-            expires_at=expires_at,
+            expires_at=expires,
             is_active=True,
             created_at=now,
             updated_at=now,
@@ -585,7 +808,7 @@ def register_push_subscription(
     else:
         row.p256dh_key = p256dh
         row.auth_secret = auth
-        row.expires_at = expires_at
+        row.expires_at = expires
         row.is_active = True
         row.updated_at = now
     db.flush()
@@ -603,11 +826,14 @@ def deactivate_push_subscription(db: Session, user_id: str, endpoint: str) -> in
         )
     )
     now = utc_now()
+    deactivated = 0
     for row in rows:
-        row.is_active = False
-        row.updated_at = now
+        if row.is_active:
+            row.is_active = False
+            row.updated_at = now
+            deactivated += 1
     db.flush()
-    return len(rows)
+    return deactivated
 
 
 def claim_due_notifications(
@@ -663,13 +889,29 @@ def deliver_claimed_notification(
 
     The in-app notification is represented by the row itself. Web Push is an
     optional additional channel and never cancels an in-app delivery.
+
+    Before doing any work the row is re-read under ``SELECT ... FOR UPDATE`` and
+    checked against the status/version observed at claim time. That lock is held
+    until the caller commits the terminal state, so a concurrent cancel/edit
+    either commits first (and this delivery is abandoned without sending) or
+    waits and then sees the delivered state.
     """
     now = now or utc_now()
-    notification = db.get(Notification, notification.id) or notification
-    if notification.status != "scheduled":
-        notification.claimed_at = None
-        db.flush()
+    claimed_id = notification.id
+    claimed_version = notification.version
+    locked = db.scalar(
+        select(Notification)
+        .where(Notification.id == claimed_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked is None:
         return "cancelled"
+    if locked.status != "scheduled" or locked.version != claimed_version:
+        # Cancelled, edited/rescheduled or already finished by another worker
+        # after this claim: never send a push and never overwrite that state.
+        return "cancelled"
+    notification = locked
     setting = get_settings(db, notification.user_id)
     if not setting.notifications_enabled:
         notification.status = "cancelled"
@@ -709,39 +951,68 @@ def deliver_claimed_notification(
     # Web Push failure cannot undo this fact.
     channel_results = dict(notification.channel_results or {})
     channel_results["in_app"] = {"status": "delivered", "at": iso_utc(now)}
-    push_result: tuple[bool, str] | None = None
-    subscriptions = list(
-        db.scalars(
-            select(UserPushSubscription).where(
-                UserPushSubscription.user_id == notification.user_id,
-                UserPushSubscription.is_active.is_(True),
-                or_(
-                    UserPushSubscription.expires_at.is_(None),
-                    UserPushSubscription.expires_at > now,
-                ),
-            )
-        )
-    )
-    if subscriptions:
-        sender = push_sender or _send_web_push
-        for subscription in subscriptions:
-            ok, detail = sender(subscription, subscription_payload(notification))
-            push_result = (ok, detail)
-            if ok:
-                break
+    push_error: str | None = None
+    app_settings = get_app_settings()
+    push_enabled, _public_key, push_reason = web_push_readiness(app_settings)
+    if not push_enabled:
         channel_results["web_push"] = {
-            "status": "delivered" if push_result and push_result[0] else "failed",
-            "detail": push_result[1] if push_result else "missing_result",
-            "at": iso_utc(now),
+            "status": "skipped",
+            "detail": push_reason or "push_not_configured",
         }
     else:
-        channel_results["web_push"] = {"status": "skipped", "detail": "no_subscription"}
+        subscriptions = _active_push_subscriptions(db, notification.user_id, now=now)
+        if not subscriptions:
+            channel_results["web_push"] = {
+                "status": "skipped",
+                "detail": "no_subscription",
+            }
+        else:
+            # Fan out to every active device; one failing endpoint (or a single
+            # success) must not stop delivery to the remaining devices.
+            payload = subscription_payload(notification, settings=app_settings)
+            sender = push_sender or _send_web_push
+            results: list[dict[str, Any]] = []
+            delivered = 0
+            for subscription in subscriptions:
+                try:
+                    ok, detail = sender(subscription, payload)
+                except Exception as exc:  # one bad sender must not block other devices
+                    ok, detail = False, f"push_failed:{type(exc).__name__}"
+                ok = bool(ok)
+                detail = str(detail or "")[:80]
+                if not ok and detail == "subscription_gone":
+                    subscription.is_active = False
+                    subscription.updated_at = now
+                results.append(
+                    {"subscriptionId": subscription.id, "ok": ok, "detail": detail}
+                )
+                if ok:
+                    delivered += 1
+            attempted = len(results)
+            if delivered == attempted:
+                push_status = "delivered"
+                push_detail = "delivered"
+            elif delivered:
+                push_status = "partial"
+                push_detail = f"delivered_{delivered}_of_{attempted}"
+            else:
+                push_status = "failed"
+                push_detail = results[0]["detail"] if results else "missing_result"
+                push_error = push_detail or "push_failed"
+            channel_results["web_push"] = {
+                "status": push_status,
+                "detail": push_detail,
+                "at": iso_utc(now),
+                "attempted": attempted,
+                "delivered": delivered,
+                "results": results,
+            }
 
     notification.status = "sent"
     notification.sent_at = now
     notification.claimed_at = None
     notification.next_attempt_at = None
-    notification.last_error = None if not push_result or push_result[0] else push_result[1]
+    notification.last_error = push_error[:255] if push_error else None
     notification.channel_results = channel_results
     notification.updated_at = now
     notification.version += 1
@@ -805,10 +1076,13 @@ __all__ = [
     "list_notifications",
     "mark_notification_read",
     "notification_view",
+    "push_health_status",
+    "push_public_config",
     "register_push_subscription",
     "reminder_card_block",
     "reminder_card_props",
     "run_worker_once",
     "schedule_notification",
+    "subscription_payload",
     "update_notification",
 ]

@@ -5,6 +5,8 @@ import type {
   NotificationFeed,
   NotificationView,
   ProgressStep,
+  PushConfig,
+  PushSubscriptionPayload,
   RawAssistantBlock,
   RecordCardProps,
   RecordDetail,
@@ -365,6 +367,46 @@ export async function postAssistantActionRequest(
   })
   const data = dataOf(response)
   return isRecord(data) ? data : {}
+}
+
+// ---------------------------------------------------------------------------
+// 浏览器推送订阅（Web Push）
+// ---------------------------------------------------------------------------
+
+/** 读取推送配置。服务端未启用/配置不完整时返回 enabled=false、publicKey=null，不视为错误。 */
+export async function fetchPushConfigRequest(token: string): Promise<PushConfig> {
+  const response = await request<unknown>('/api/v1/push/config', { token })
+  const data = recordOf(response)
+  const publicKey = typeof data.publicKey === 'string' && data.publicKey.trim() ? data.publicKey.trim() : null
+  return { enabled: data.enabled === true, publicKey }
+}
+
+/** 把浏览器 PushSubscription 的公开字段（endpoint / p256dh / auth / expiresAt）登记到当前账号。 */
+export async function subscribePushRequest(
+  token: string,
+  payload: PushSubscriptionPayload,
+): Promise<{ subscribed: boolean }> {
+  const response = await request<unknown>('/api/v1/push/subscriptions', {
+    method: 'POST',
+    token,
+    body: payload,
+  })
+  const data = recordOf(response)
+  return { subscribed: data.subscribed === true }
+}
+
+/** 退订当前账号下的这个 endpoint。契约兼容只传 {endpoint}；成功返回 unsubscribed（幂等，可能为 false）。 */
+export async function unsubscribePushRequest(
+  token: string,
+  endpoint: string,
+): Promise<{ unsubscribed: boolean }> {
+  const response = await request<unknown>('/api/v1/push/subscriptions', {
+    method: 'DELETE',
+    token,
+    body: { endpoint },
+  })
+  const data = recordOf(response)
+  return { unsubscribed: data.unsubscribed === true }
 }
 
 // ---------------------------------------------------------------------------

@@ -7,10 +7,16 @@ idempotency, provider/tool looping and canonical block handling lives here.
 from __future__ import annotations
 
 import copy
+import inspect
 import json
 import logging
+import math
+import os
 import re
+import threading
+import time
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -19,12 +25,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.ai.factory import create_provider
-from app.ai.models import ModelMessage, ToolCall
+from app.ai.models import ModelMessage, ProviderError, ToolCall
 from app.core.config import get_settings
 from app.core.errors import APIError
 from app.models.base import new_uuid
 from app.models.chat import AssistantBlock, ChatMessage
-from app.models.notifications import Notification, PendingAction
+from app.models.notifications import Notification, PendingAction, ToolExecution
 from app.models.records import Record
 from app.services import blocks as blocks_service
 from app.services import kinds as kinds_service
@@ -48,6 +54,15 @@ logger = logging.getLogger(__name__)
 MAX_MESSAGE_LENGTH = 4000
 MAX_CLIENT_MESSAGE_ID_LENGTH = 64
 MAX_TOOL_ROUNDS = 6
+# Total wall-clock budget for one assistant generation, across every provider
+# round and retry.  Chosen inside the 90s frontend budget; Nginx
+# proxy_read_timeout (180s in deploy/nginx-zhangyu01.conf) must stay above this
+# so the backend can still persist an honest fallback before the client gives up.
+DEFAULT_CHAT_DEADLINE_SECONDS = 75.0
+CHAT_DEADLINE_ENV = "CHAT_DEADLINE_SECONDS"
+# At most one retry per provider round, only for ProviderError.retryable.
+PROVIDER_RETRY_LIMIT = 1
+PROVIDER_RETRY_BACKOFF_SECONDS = 0.5
 HISTORY_LIMIT = 16
 MAX_BLOCKS_PER_REPLY = 8
 MAX_TRACE_STEPS = 8
@@ -58,6 +73,7 @@ MAX_HISTORY_PAGE = 100
 FAILED_TEXT = "我现在没能完成这次回复，请稍后重试。"
 EXHAUSTED_TEXT = "这次操作还没有完成，请稍后再试。"
 PERSISTENCE_ERROR_TEXT = "消息暂时无法保存，请稍后重试。"
+IN_PROGRESS_TEXT = "这条消息正在处理中，请稍后重试"
 NOT_APPLIED_TEXT = "我还没有实际执行这项修改。请再试一次，或告诉我具体要操作哪条记录或提醒。"
 NOT_RECORDED_TEXT = "这条消息没有新增记录。如果你只是想问候或表达感谢，我收到了；需要记录已经发生的事实时，直接告诉我具体情况即可。"
 DUPLICATE_RECORD_TEXT = "这条记录之前已经保存过了，没有重复新增。"
@@ -135,6 +151,36 @@ _FALLBACK_STAT_KIND = "记录"
 _TRACE_STATUSES = {"active", "done", "failed"}
 _TRACE_HEAD_KEYS = {"message", "understand"}
 
+# In-process claim on an assistant message that is currently being generated.
+# Current deployment is a single uvicorn worker; a multi-worker deployment must
+# replace this with a DB lease/row lock shared across processes.
+_PENDING_CLAIMS: set[str] = set()
+_PENDING_CLAIMS_LOCK = threading.Lock()
+
+_USAGE_INT_FIELDS = (
+    "prompt_tokens",
+    "completion_tokens",
+    "total_tokens",
+    "prompt_cache_hit_tokens",
+    "prompt_cache_miss_tokens",
+    "reasoning_tokens",
+)
+
+
+@dataclass
+class _ReplyStats:
+    """Non-sensitive metrics for one assistant generation (for logging only)."""
+
+    rounds: int = 0
+    retries: int = 0
+    provider_ms: float = 0.0
+    tool_ms: float = 0.0
+    tool_errors: int = 0
+    error_class: str | None = None
+    error_code: str | None = None
+    deadline_exceeded: bool = False
+    usage: dict[str, int] | None = None
+
 
 def _normalize_now(now: datetime | None) -> datetime:
     if now is None:
@@ -147,6 +193,100 @@ def _normalize_now(now: datetime | None) -> datetime:
 def get_provider() -> Any:
     """Create the configured model provider (factory falls back to rules)."""
     return create_provider(get_settings())
+
+
+def _resolve_chat_deadline_seconds() -> float:
+    """Resolve the total chat deadline from env, settings, or the default.
+
+    ``CHAT_DEADLINE_SECONDS`` wins so an operator can tune the budget without a
+    code change; an optional ``settings.chat_deadline_seconds`` field is used
+    as a fallback when present.  Invalid values fall back to the safe default.
+    """
+    raw: Any = os.environ.get(CHAT_DEADLINE_ENV)
+    if raw is None or not str(raw).strip():
+        try:
+            raw = getattr(get_settings(), "chat_deadline_seconds", None)
+        except Exception:
+            raw = None
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return DEFAULT_CHAT_DEADLINE_SECONDS
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_CHAT_DEADLINE_SECONDS
+    if not math.isfinite(value) or value <= 0:
+        return DEFAULT_CHAT_DEADLINE_SECONDS
+    return value
+
+
+def _claim_pending(assistant_id: str) -> bool:
+    """Try to become the only in-process generator for one assistant reply."""
+    with _PENDING_CLAIMS_LOCK:
+        if assistant_id in _PENDING_CLAIMS:
+            return False
+        _PENDING_CLAIMS.add(assistant_id)
+        return True
+
+
+def _release_pending(assistant_id: str) -> None:
+    with _PENDING_CLAIMS_LOCK:
+        _PENDING_CLAIMS.discard(assistant_id)
+
+
+def _usage_from_turn(turn: Any) -> dict[str, int] | None:
+    """Extract whitelisted numeric token usage from a turn, never raw text."""
+    usage = getattr(turn, "usage", None)
+    if not isinstance(usage, Mapping):
+        raw = getattr(turn, "raw", None)
+        usage = raw.get("usage") if isinstance(raw, Mapping) else None
+    if not isinstance(usage, Mapping):
+        return None
+    result: dict[str, int] = {}
+    for key in _USAGE_INT_FIELDS:
+        value = usage.get(key)
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+            result[key] = value
+    details = usage.get("completion_tokens_details")
+    if "reasoning_tokens" not in result and isinstance(details, Mapping):
+        reasoning = details.get("reasoning_tokens")
+        if isinstance(reasoning, int) and not isinstance(reasoning, bool) and reasoning >= 0:
+            result["reasoning_tokens"] = reasoning
+    return result or None
+
+
+def _merge_usage(
+    total: dict[str, int] | None, usage: dict[str, int] | None
+) -> dict[str, int] | None:
+    if not usage:
+        return total
+    merged = dict(total or {})
+    for key, value in usage.items():
+        merged[key] = merged.get(key, 0) + value
+    return merged
+
+
+def _call_provider(
+    provider: Any,
+    messages: list[ModelMessage],
+    *,
+    tools: list[Any],
+    context: dict[str, Any],
+    timeout: float,
+) -> Any:
+    """Call ``provider.generate``, passing the remaining budget when supported.
+
+    Scripted/rule providers keep their existing three-argument signature; only
+    providers that explicitly accept ``timeout`` (the OpenAI-compatible one)
+    receive the per-call cap.
+    """
+    generate = provider.generate
+    try:
+        parameters = inspect.signature(generate).parameters
+    except (TypeError, ValueError):
+        parameters = {}
+    if "timeout" in parameters:
+        return generate(messages, tools=tools, context=context, timeout=timeout)
+    return generate(messages, tools=tools, context=context)
 
 
 def _normalize_trace(raw: Any) -> list[ProgressStep]:
@@ -747,8 +887,24 @@ def _generate_reply(
     assistant_message: ChatMessage,
     stamp: datetime,
     recorder: _TraceRecorder,
+    stats: _ReplyStats | None = None,
+    deadline_seconds: float | None = None,
 ) -> tuple[str, str, list[dict[str, Any]]]:
     """Run the bounded multi-turn tool loop and return (text, status, blocks)."""
+    stats = stats if stats is not None else _ReplyStats()
+    budget = (
+        _resolve_chat_deadline_seconds()
+        if deadline_seconds is None
+        else deadline_seconds
+    )
+    try:
+        budget = float(budget)
+    except (TypeError, ValueError):
+        budget = DEFAULT_CHAT_DEADLINE_SECONDS
+    if not math.isfinite(budget) or budget <= 0:
+        budget = 0.0
+    deadline = time.monotonic() + budget
+
     tz_name = get_user_timezone(db, user_id)
     context = _provider_context(stamp, tz_name)
     system_content = _system_content(db, user_id, tz_name=tz_name, stamp=stamp)
@@ -774,23 +930,125 @@ def _generate_reply(
 
     recorder.begin("understand", "理解你的话")
     for round_index in range(MAX_TOOL_ROUNDS):
-        try:
-            turn = provider.generate(
-                messages,
-                tools=list(TOOL_SPECS),
-                context=context,
+        if deadline - time.monotonic() <= 0:
+            stats.deadline_exceeded = True
+            if stats.error_class is None:
+                stats.error_class = "ChatDeadlineExceeded"
+                stats.error_code = "CHAT_DEADLINE_EXCEEDED"
+            logger.warning(
+                "chat deadline exceeded assistant_id=%s user_id=%s round=%d error_class=%s",
+                assistant_message.id,
+                user_id,
+                round_index,
+                stats.error_class,
             )
-            turn_text = getattr(turn, "text", "") or ""
-            if not isinstance(turn_text, str):
-                turn_text = str(turn_text)
-            raw_calls = list(getattr(turn, "tool_calls", None) or [])
-        except Exception:
-            # Provider errors may contain sensitive upstream information; never
-            # persist or return them. Log only the exception class name.
-            logger.warning("chat provider failure")
             provider_failed = True
             recorder.fail_active()
             break
+
+        # End the pure-read transaction before any network wait so a slow
+        # provider never holds a DB connection/transaction open.  Objects are
+        # not expired because sessions use expire_on_commit=False; a rollback
+        # would expire them and is deliberately avoided here.
+        try:
+            db.commit()
+        except Exception as exc:
+            stats.error_class = type(exc).__name__
+            stats.error_code = "CHAT_DB_COMMIT_FAILED"
+            logger.warning(
+                "chat pre-provider commit failed assistant_id=%s user_id=%s round=%d error_class=%s",
+                assistant_message.id,
+                user_id,
+                round_index,
+                type(exc).__name__,
+            )
+            try:
+                db.rollback()
+            except Exception:
+                pass
+            provider_failed = True
+            recorder.fail_active()
+            break
+
+        stats.rounds += 1
+        turn: Any = None
+        attempt = 0
+        while True:
+            attempt += 1
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                stats.deadline_exceeded = True
+                if stats.error_class is None:
+                    stats.error_class = "ChatDeadlineExceeded"
+                    stats.error_code = "CHAT_DEADLINE_EXCEEDED"
+                logger.warning(
+                    "chat deadline exceeded assistant_id=%s user_id=%s round=%d attempt=%d error_class=%s",
+                    assistant_message.id,
+                    user_id,
+                    round_index,
+                    attempt,
+                    stats.error_class,
+                )
+                provider_failed = True
+                recorder.fail_active()
+                break
+            if attempt > 1:
+                stats.retries += 1
+            call_started = time.perf_counter()
+            try:
+                turn = _call_provider(
+                    provider,
+                    messages,
+                    tools=list(TOOL_SPECS),
+                    context=context,
+                    timeout=remaining,
+                )
+                stats.provider_ms += (time.perf_counter() - call_started) * 1000.0
+                stats.usage = _merge_usage(stats.usage, _usage_from_turn(turn))
+                break
+            except Exception as exc:
+                stats.provider_ms += (time.perf_counter() - call_started) * 1000.0
+                retryable = isinstance(exc, ProviderError) and bool(
+                    getattr(exc, "retryable", False)
+                )
+                error_code = (
+                    getattr(exc, "code", None) if isinstance(exc, ProviderError) else None
+                )
+                # Provider errors may contain sensitive upstream information;
+                # never persist/return them or log their message. Only the
+                # exception class, safe code and retry flag are logged.
+                logger.warning(
+                    "chat provider failure assistant_id=%s user_id=%s round=%d attempt=%d "
+                    "error_class=%s error_code=%s retryable=%s",
+                    assistant_message.id,
+                    user_id,
+                    round_index,
+                    attempt,
+                    type(exc).__name__,
+                    error_code or "-",
+                    retryable,
+                )
+                if retryable and attempt <= PROVIDER_RETRY_LIMIT:
+                    remaining = deadline - time.monotonic()
+                    # Only retry when the backoff plus a meaningful call still
+                    # fits inside the total deadline.
+                    if remaining > PROVIDER_RETRY_BACKOFF_SECONDS:
+                        delay = PROVIDER_RETRY_BACKOFF_SECONDS
+                        if delay > 0:
+                            time.sleep(delay)
+                        continue
+                    stats.deadline_exceeded = True
+                stats.error_class = type(exc).__name__
+                stats.error_code = str(error_code) if error_code else None
+                provider_failed = True
+                recorder.fail_active()
+                break
+        if provider_failed or turn is None:
+            break
+        turn_text = getattr(turn, "text", "") or ""
+        if not isinstance(turn_text, str):
+            turn_text = str(turn_text)
+        raw_calls = list(getattr(turn, "tool_calls", None) or [])
         if not raw_calls:
             text = turn_text.strip()
             if text:
@@ -803,8 +1061,16 @@ def _generate_reply(
 
         try:
             normalized_calls = _normalize_tool_calls(raw_calls, round_index)
-        except Exception:
-            logger.warning("chat provider returned malformed tool calls")
+        except Exception as exc:
+            stats.error_class = type(exc).__name__
+            stats.error_code = "MALFORMED_TOOL_CALLS"
+            logger.warning(
+                "chat provider returned malformed tool calls assistant_id=%s user_id=%s round=%d error_class=%s",
+                assistant_message.id,
+                user_id,
+                round_index,
+                type(exc).__name__,
+            )
             provider_failed = True
             recorder.fail_active()
             break
@@ -817,6 +1083,7 @@ def _generate_reply(
             )
         )
         for call_index, (raw_call, call) in enumerate(zip(raw_calls, normalized_calls)):
+            tool_started = time.perf_counter()
             original_arguments = _arguments_for_execution(raw_call)
             idempotency_key = f"{assistant_message.id}:{round_index}:{call_index}"
             trace_key = f"tool:{round_index}:{call_index}"
@@ -846,8 +1113,15 @@ def _generate_reply(
                             user_text=user_message.content,
                             stamp=stamp,
                         )
-                    except Exception:
-                        logger.warning("chat create guard failed open")
+                    except Exception as exc:
+                        stats.tool_errors += 1
+                        logger.warning(
+                            "chat create guard failed open assistant_id=%s user_id=%s tool=%s error_class=%s",
+                            assistant_message.id,
+                            user_id,
+                            call.name,
+                            type(exc).__name__,
+                        )
                         try:
                             db.rollback()
                         except Exception:
@@ -873,8 +1147,15 @@ def _generate_reply(
                         idempotency_key=idempotency_key,
                         now=stamp,
                     )
-            except Exception:
-                logger.warning("chat tool execution raised unexpectedly")
+            except Exception as exc:
+                stats.tool_errors += 1
+                logger.warning(
+                    "chat tool execution raised unexpectedly assistant_id=%s user_id=%s tool=%s error_class=%s",
+                    assistant_message.id,
+                    user_id,
+                    call.name,
+                    type(exc).__name__,
+                )
                 payload = {
                     "ok": False,
                     "error": {
@@ -947,6 +1228,7 @@ def _generate_reply(
                         created_creates[create_fingerprint] = copy.deepcopy(dict(payload))
                 _collect_blocks(collected, seen, payload)
             recorder.finish(trace_key, "done" if payload.get("ok") is True else "failed")
+            stats.tool_ms += (time.perf_counter() - tool_started) * 1000.0
         if round_index < MAX_TOOL_ROUNDS - 1:
             recorder.begin("respond", "整理回复")
 
@@ -1062,7 +1344,10 @@ def _process_pending_reply(
     assistant_message: ChatMessage,
     stamp: datetime,
     on_progress: ProgressCallback | None = None,
+    deadline_seconds: float | None = None,
 ) -> dict[str, Any]:
+    started = time.perf_counter()
+    stats = _ReplyStats()
     recorder = _TraceRecorder(on_progress)
     recorder.begin("message", "读取消息")
     recorder.finish("message")
@@ -1071,8 +1356,15 @@ def _process_pending_reply(
     if resolved_provider is None:
         try:
             resolved_provider = get_provider()
-        except Exception:
-            logger.warning("chat provider configuration failure")
+        except Exception as exc:
+            stats.error_class = type(exc).__name__
+            stats.error_code = "CHAT_PROVIDER_CONFIGURATION_FAILED"
+            logger.warning(
+                "chat provider configuration failure assistant_id=%s user_id=%s error_class=%s",
+                assistant_message.id,
+                user_message.user_id,
+                type(exc).__name__,
+            )
             provider_failed = True
     if provider_failed:
         recorder.begin("understand", "理解你的话")
@@ -1088,9 +1380,18 @@ def _process_pending_reply(
                 assistant_message=assistant_message,
                 stamp=stamp,
                 recorder=recorder,
+                stats=stats,
+                deadline_seconds=deadline_seconds,
             )
-        except Exception:
-            logger.warning("chat generation failed unexpectedly")
+        except Exception as exc:
+            stats.error_class = type(exc).__name__
+            stats.error_code = "CHAT_GENERATION_FAILED"
+            logger.warning(
+                "chat generation failed unexpectedly assistant_id=%s user_id=%s error_class=%s",
+                assistant_message.id,
+                user_message.user_id,
+                type(exc).__name__,
+            )
             recorder.fail_active()
             text, status, blocks = FAILED_TEXT, "failed", []
     try:
@@ -1105,12 +1406,142 @@ def _process_pending_reply(
         )
     except APIError:
         raise
-    except Exception:
+    except Exception as exc:
         db.rollback()
+        logger.warning(
+            "chat reply persistence failed assistant_id=%s user_id=%s error_class=%s",
+            assistant_message.id,
+            user_message.user_id,
+            type(exc).__name__,
+        )
         raise APIError(
             500, "CHAT_PERSISTENCE_FAILED", PERSISTENCE_ERROR_TEXT
         ) from None
+    total_ms = (time.perf_counter() - started) * 1000.0
+    # Structured key=value metrics only: identifiers, status, timings, safe
+    # error class/code and whitelisted numeric token usage.  Message text, tool
+    # arguments/results, prompts, raw provider bodies and secrets never appear.
+    logger.info(
+        "chat reply assistant_id=%s user_id=%s status=%s rounds=%d retries=%d "
+        "total_ms=%.1f provider_ms=%.1f tool_ms=%.1f tool_errors=%d "
+        "error_class=%s error_code=%s deadline_exceeded=%s usage=%s",
+        assistant_message.id,
+        user_message.user_id,
+        status,
+        stats.rounds,
+        stats.retries,
+        total_ms,
+        stats.provider_ms,
+        stats.tool_ms,
+        stats.tool_errors,
+        stats.error_class or "-",
+        stats.error_code or "-",
+        stats.deadline_exceeded,
+        json.dumps(stats.usage, sort_keys=True, separators=(",", ":"))
+        if stats.usage
+        else "-",
+    )
     return _exchange_payload(db, user_message, assistant_message, now=stamp)
+
+
+def _failed_reply_can_retry(db: Session, assistant: ChatMessage) -> bool:
+    """Only a failed reply with no persisted outcome may be regenerated.
+
+    A failed reply that already has assistant blocks or a succeeded tool
+    execution represents real, user-visible work; replaying it must never
+    re-run the provider (which could duplicate writes).
+    """
+    if assistant.status != "failed" or assistant.reply_to_message_id is None:
+        return False
+    has_block = db.scalar(
+        select(AssistantBlock.id)
+        .where(AssistantBlock.message_id == assistant.id)
+        .limit(1)
+    )
+    if has_block is not None:
+        return False
+    has_successful_write = db.scalar(
+        select(ToolExecution.id)
+        .where(
+            ToolExecution.status == "succeeded",
+            or_(
+                ToolExecution.assistant_message_id == assistant.id,
+                ToolExecution.idempotency_key.like(f"{assistant.id}:%"),
+            ),
+        )
+        .limit(1)
+    )
+    return has_successful_write is None
+
+
+def _reset_failed_reply(db: Session, assistant: ChatMessage, *, stamp: datetime) -> None:
+    """Move a retryable failed reply back to pending, clearing stale failure text."""
+    assistant.content = ""
+    assistant.trace = None
+    assistant.status = "pending"
+    assistant.updated_at = stamp
+    db.add(assistant)
+    try:
+        db.commit()
+        db.refresh(assistant)
+    except Exception:
+        db.rollback()
+        raise APIError(500, "CHAT_PERSISTENCE_FAILED", PERSISTENCE_ERROR_TEXT) from None
+
+
+def _resume_reply(
+    db: Session,
+    *,
+    provider: Any,
+    user_message: ChatMessage,
+    assistant_message: ChatMessage,
+    stamp: datetime,
+    on_progress: ProgressCallback | None,
+    deadline_seconds: float | None,
+) -> dict[str, Any]:
+    """Replay a terminal reply or claim and (re)generate a pending/failed one."""
+    if assistant_message.status not in {"pending", "failed"}:
+        return _exchange_payload(db, user_message, assistant_message, now=stamp)
+    if assistant_message.status == "failed" and not _failed_reply_can_retry(
+        db, assistant_message
+    ):
+        # A failed reply that already has blocks/successful writes is terminal:
+        # never take the generation claim for it, just replay it as stored.
+        return _exchange_payload(db, user_message, assistant_message, now=stamp)
+
+    assistant_id = assistant_message.id
+    if not _claim_pending(assistant_id):
+        raise APIError(409, "CHAT_MESSAGE_IN_PROGRESS", IN_PROGRESS_TEXT)
+    try:
+        # End the read transaction and re-read under the claim, so a reply that
+        # another request completed between our first read and the claim is
+        # replayed instead of regenerated (also avoids a stale REPEATABLE READ
+        # snapshot on MySQL).
+        try:
+            db.commit()
+            db.refresh(assistant_message)
+        except Exception:
+            db.rollback()
+            raise APIError(
+                500, "CHAT_PERSISTENCE_FAILED", PERSISTENCE_ERROR_TEXT
+            ) from None
+        if assistant_message.status == "failed":
+            if not _failed_reply_can_retry(db, assistant_message):
+                return _exchange_payload(db, user_message, assistant_message, now=stamp)
+            _reset_failed_reply(db, assistant_message, stamp=stamp)
+        elif assistant_message.status != "pending":
+            return _exchange_payload(db, user_message, assistant_message, now=stamp)
+        return _process_pending_reply(
+            db,
+            provider=provider,
+            user_message=user_message,
+            assistant_message=assistant_message,
+            stamp=stamp,
+            on_progress=on_progress,
+            deadline_seconds=deadline_seconds,
+        )
+    finally:
+        _release_pending(assistant_id)
 
 
 # ---------------------------------------------------------------------------
@@ -1124,12 +1555,17 @@ def send_chat_message(
     provider: Any = None,
     now: datetime | None = None,
     on_progress: ProgressCallback | None = None,
+    deadline_seconds: float | None = None,
 ) -> dict[str, Any]:
     """Persist the user message, run the assistant and return the exchange.
 
     A repeated ``clientMessageId`` for the same user never inserts another user
     or assistant message. A pending assistant from an interrupted earlier call is
-    reused and completed; completed/failed replies are returned as stored.
+    reused and completed. A failed reply with no persisted blocks/successful
+    writes is reset to pending and regenerated once under the in-process claim;
+    completed replies and failures that already wrote data are returned as
+    stored. A second concurrent request for the same pending reply raises
+    ``409 CHAT_MESSAGE_IN_PROGRESS``.
     """
     text, client_id = _validate_send_inputs(content, client_message_id)
     stamp = _normalize_now(now)
@@ -1160,15 +1596,14 @@ def send_chat_message(
             except Exception:
                 db.rollback()
                 raise APIError(500, "CHAT_PERSISTENCE_FAILED", PERSISTENCE_ERROR_TEXT) from None
-        if existing_reply.status != "pending":
-            return _exchange_payload(db, existing_user, existing_reply, now=stamp)
-        return _process_pending_reply(
+        return _resume_reply(
             db,
             provider=provider,
             user_message=existing_user,
             assistant_message=existing_reply,
             stamp=stamp,
             on_progress=on_progress,
+            deadline_seconds=deadline_seconds,
         )
 
     user_message = ChatMessage(
@@ -1208,38 +1643,44 @@ def send_chat_message(
         existing_reply = _find_assistant_reply(db, user_id, existing_user.id)
         if existing_reply is None:
             raise APIError(
-                409, "CHAT_MESSAGE_IN_PROGRESS", "这条消息正在处理中，请稍后重试"
+                409, "CHAT_MESSAGE_IN_PROGRESS", IN_PROGRESS_TEXT
             ) from None
-        if existing_reply.status != "pending":
-            return _exchange_payload(db, existing_user, existing_reply, now=stamp)
-        return _process_pending_reply(
+        return _resume_reply(
             db,
             provider=provider,
             user_message=existing_user,
             assistant_message=existing_reply,
             stamp=stamp,
             on_progress=on_progress,
+            deadline_seconds=deadline_seconds,
         )
     except Exception:
         db.rollback()
         raise APIError(500, "CHAT_PERSISTENCE_FAILED", PERSISTENCE_ERROR_TEXT) from None
 
-    return _process_pending_reply(
+    return _resume_reply(
         db,
         provider=provider,
         user_message=user_message,
         assistant_message=assistant_message,
         stamp=stamp,
         on_progress=on_progress,
+        deadline_seconds=deadline_seconds,
     )
 
 
 __all__ = [
+    "CHAT_DEADLINE_ENV",
+    "DEFAULT_CHAT_DEADLINE_SECONDS",
     "DUPLICATE_RECORD_TEXT",
+    "EXHAUSTED_TEXT",
     "FAILED_TEXT",
+    "IN_PROGRESS_TEXT",
     "MAX_TOOL_ROUNDS",
     "NOT_APPLIED_TEXT",
     "NOT_RECORDED_TEXT",
+    "PROVIDER_RETRY_BACKOFF_SECONDS",
+    "PROVIDER_RETRY_LIMIT",
     "RECENT_RECORD_SUMMARY_LIMIT",
     "SLEEP_CLARIFY_TEXT",
     "SYSTEM_PROMPT",
