@@ -22,6 +22,8 @@ python -m pip install -r scripts/requirements-deploy.txt
 
 ```bash
 python scripts/deploy.py
+# 首次/修改 Nginx 配置后同步（自动备份旧配置、nginx -t、reload）：
+python scripts/deploy.py --target all --sync-nginx --public-url https://zhangyu01.top
 ```
 
 只发布后端或前端：
@@ -31,7 +33,14 @@ python scripts/deploy.py --target backend
 python scripts/deploy.py --target frontend
 ```
 
-脚本默认执行后端测试、生产前端构建、数据库备份、依赖安装、Alembic 迁移、后端/worker 重启和服务健康检查。`--target backend` 会同时更新后端与通知 worker；`--target frontend` 只发布静态前端。SSH 密码通过交互输入；也可在当前终端临时设置 `SERVER_PASSWORD`，不要写入脚本或仓库。
+脚本默认执行后端测试、生产前端构建（同源 API，不再写死 HTTP IP）、数据库备份、依赖安装、Alembic 迁移、后端/worker 重启和本机健康检查；发布后还会校验公网 `https://zhangyu01.top/api/v1/health` 为 JSON、bundle 不再内嵌旧 HTTP IP。`--target backend` 会同时更新后端与通知 worker；`--target frontend` 只发布静态前端。`--sync-nginx` 会把 `deploy/nginx-zhangyu01.conf` / `deploy/nginx-ip-redirect.conf` 安装到 `/etc/nginx/conf.d/` 并 reload（先备份旧配置）。SSH 密码通过交互输入；也可在当前终端临时设置 `SERVER_PASSWORD`，不要写入脚本或仓库。
+
+## Nginx 与 HTTPS
+
+- 域名：`https://zhangyu01.top`；HTTP 80 与旧 IP `47.100.26.181` 都 301 到 HTTPS 域名。
+- 证书：Certbot 管理的 `/etc/letsencrypt/live/zhangyu01.top/`；`certbot.timer` 负责续期。
+- 配置文件已纳入仓库：`deploy/nginx-zhangyu01.conf`（443 静态站 + `/api/` 反代到 `127.0.0.1:8001`，`proxy_buffering off`、`proxy_read_timeout 180s`、HSTS 等安全头）与 `deploy/nginx-ip-redirect.conf`。
+- 不要再手工只把静态站指向域名而漏掉 `/api/`；部署脚本的公网验证会拦截“`/api` 返回 SPA HTML”和“bundle 仍调用 `http://47.100.26.181`”。
 
 常用服务命令：
 
@@ -48,7 +57,16 @@ systemctl restart yicun-worker
 
 - `LLM_PROVIDER`：留空或设为 `rule` 时使用无密钥的本地规则演示适配器，只覆盖有限的常见中文说法；生产聊天应配置 `LLM_API_KEY`、`LLM_BASE_URL`、`LLM_MODEL`，使用支持工具调用的 OpenAI-compatible 服务。
 - 模型密钥只能放在 `/etc/yicun/backend.env` 等服务器秘密配置中，不要写入前端 `VITE_*` 或提交到仓库。
-- Web Push 是可选的额外交付渠道；需要 `VAPID_PRIVATE_KEY`、`VAPID_SUBJECT` 和可选的 `pywebpush` 依赖。未配置时仍会写入站内通知，不承诺浏览器关闭时推送。
+- Web Push 额外渠道：依赖 `pywebpush==2.5.0`（已写入 `backend/pyproject.toml`，随部署安装）。需要以下服务端配置（仅放 `/etc/yicun/backend.env`，权限 600，不要提交或打印）：
+  - `WEB_PUSH_ENABLED=true`
+  - `VAPID_PUBLIC_KEY`（65 字节点 base64url 或 PEM）
+  - `VAPID_PRIVATE_KEY`（raw base64url / DER / PEM；支持单行 `\n` 或文件路径）
+  - `VAPID_SUBJECT`（`mailto:...` 或 `https://...`）
+  - 可选：`WEB_PUSH_TTL_SECONDS=3600`、`WEB_PUSH_TIMEOUT_SECONDS=10`、`WEB_PUSH_MAX_SUBSCRIPTIONS_PER_USER=10`、`WEB_PUSH_INCLUDE_CONTENT=true`（false 时锁屏只显示通用文案）
+- 密钥可用 `py_vapid`/`web-push generate-vapid-keys` 生成；`backend` 与 `worker` 必须读同一份 env。配置不完整时 `/api/v1/push/config` 返回 `enabled=false`，不会存死订阅。
+- **中国网络注意**：Chrome/Android Chrome 的 Web Push 依赖 Google FCM，当前网络 `fcm.googleapis.com`/`fcmregistrations.googleapis.com` 不可达，Chrome 会 15s 超时并提示；Windows Edge（WNS）已实测可订阅/送达。目标用户若主要用 Chrome，需引导 Edge/iPhone PWA/其他渠道或接入国内推送服务。
+- 开启后验证：带 token 请求 `GET /api/v1/push/config` 应 `enabled=true` 且返回公钥；浏览器通知面板点“开启浏览器提醒”；`user_push_subscriptions` 出现 active 行；到点后看 `notifications.channel_results.web_push`（`delivered/partial/failed/skipped`）。
+- 通知偏好（总开关、免打扰、主动提醒）目前只有默认值，没有 App 内设置 API/UI；主动规则引擎未实现。
 - worker 可手动执行一次：`cd /opt/yicun/backend && /opt/yicun/venv/bin/python -m app.workers.notifier --once`。
 
 ## 数据库结构迭代
@@ -115,4 +133,4 @@ gunzip -c /opt/yicun/backups/yicun-日期时间.sql.gz | mysql --protocol=socket
 - 不开放公网 MySQL `3306`，本地管理使用 DBeaver SSH 隧道。
 - 不将真实 `.env`、数据库密码、JWT 密钥或备份文件提交到仓库。
 - 前端 `VITE_API_BASE_URL` 只是公开接口源，不得在前端环境变量中存放秘密。
-- 正式对外提供账号服务前，应绑定域名并启用 HTTPS。
+- 生产已启用 HTTPS 域名（`https://zhangyu01.top`），旧 IP HTTP 已 301；`backend.env` 含 VAPID 私钥，权限保持 600，备份文件也不要外泄。

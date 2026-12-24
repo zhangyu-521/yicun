@@ -9,7 +9,7 @@ FastAPI + SQLAlchemy 2 + MySQL + Alembic。整个产品的业务入口是一个�
 - `DECIMAL(20,6)` 与十进制字符串，主值单一真相源；撤销是保留来源的软作废，统计只计 `active`。
 - 对话与 Generative UI：`chat_messages`、`assistant_blocks`，七类注册块（记录卡/统计卡/图表/日历/确认/提醒卡/推荐问题）。
 - 模型适配层 `app/ai`：配置密钥后用 OpenAI-compatible 工具调用；无密钥时用本地确定性中文规则演示，能力有限，生产请接真实模型。
-- 通知表即持久队列：独立 worker 到点投递站内通知，可选 Web Push，支持取消、免打扰、总开关、频控与防重。
+- 通知表即持久队列：独立 worker 到点投递站内通知，可选 Web Push，支持取消、免打扰、总开关与防重；当前有每用户 50 条 scheduled 上限（不是发送频控），主动通知日/周上限字段尚未执行。
 
 ## 本地启动
 
@@ -43,7 +43,9 @@ Copy-Item .env.example .env
 | `LLM_PROVIDER` | 留空自动选择；`rule` 强制离线规则演示 |
 | `LLM_API_KEY` | 服务端模型密钥；为空且未强制 rule 时使用本地规则引擎，不会访问外网 |
 | `LLM_BASE_URL` / `LLM_MODEL` / `LLM_TIMEOUT_SECONDS` | OpenAI-compatible `/chat/completions` 地址、模型与超时；默认 `https://api.deepseek.com/v1`、`deepseek-chat`、30s |
-| `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | 可选 Web Push；未配置时只投递站内通知。还需可选安装 `pywebpush` |
+| `CHAT_DEADLINE_SECONDS` | 单次聊天总预算（秒），默认 75；仅在进程环境（systemd env）或 `.env` 的 `chat_deadline_seconds` 配置，重试与超时都受其约束 |
+| `WEB_PUSH_ENABLED` / `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | Web Push 总开关与 VAPID 三件套；只有全部完整且公私钥匹配、`pywebpush` 可导入时才启用。未启用时 `/push/config` 返回 `enabled=false`，订阅 POST 返回 503，不写死订阅 |
+| `WEB_PUSH_TTL_SECONDS` / `WEB_PUSH_TIMEOUT_SECONDS` / `WEB_PUSH_MAX_SUBSCRIPTIONS_PER_USER` / `WEB_PUSH_INCLUDE_CONTENT` | 可选推送参数：TTL（3600）、单订阅超时（10s）、每用户活跃订阅上限（10）、是否在锁屏显示标题正文（false 时只发通用文案） |
 
 `tzdata` 已列入运行依赖，保证 Windows/精简 Linux 上 IANA 时区（默认 `Asia/Shanghai`）可用。
 
@@ -54,7 +56,7 @@ Copy-Item .env.example .env
 | 方法与路径 | 说明 |
 | --- | --- |
 | `POST /api/v1/auth/register` / `login` | 保留账号注册/登录，返回会话 Token 与用户 |
-| `GET /api/v1/health` / `GET /api/v1/database/health` | 服务与数据库健康 |
+| `GET /api/v1/health` / `GET /api/v1/database/health` | 服务与数据库健康；health 含 `providerMode`（`rule`/`openai`，不返回 key） |
 | `GET /api/v1/chat/messages?limit=30&before=<messageId>` | 当前用户单一时间线，返回 `messages/hasMore/nextCursor`；历史规范块动态刷新当前状态 |
 | `POST /api/v1/chat/messages` | 请求 `{content, clientMessageId}`；幂等。默认同步返回 `userMessage + assistantMessage`；`Accept: text/event-stream` 时返回 SSE |
 | `GET /api/v1/record-kinds` | 种类目录与展示/统计配置 |
@@ -65,7 +67,9 @@ Copy-Item .env.example .env
 | `GET /api/v1/notifications?limit=20&status=` | 通知列表、未读数与可复用 `payload.blocks` |
 | `POST /api/v1/notifications/{id}/read` / `cancel` | 标记已读或取消待发送提醒 |
 | `PATCH /api/v1/notifications/{id}` | `{expectedVersion, changes:{title?, body?, deliverOn?, localTime?}}`；仅 `scheduled` 可改 |
-| `POST/DELETE /api/v1/push/subscriptions` | 可选 Web Push 浏览器订阅登记/停用；不回传端点或密钥材料 |
+| `GET /api/v1/push/config` | 当前登录用户读取 Web Push 配置：`{enabled, publicKey}`（仅公钥；未启用为 false/null） |
+| `POST /api/v1/push/subscriptions` | 登记/更新浏览器订阅 `{endpoint,p256dh,auth,expiresAt?}`；未启用 503 `PUSH_NOT_CONFIGURED`；每用户活跃上限 10（超限 409 `PUSH_SUBSCRIPTION_LIMIT`）；同 endpoint 换账号 409 `PUSH_ENDPOINT_CONFLICT`；不回传端点或密钥 |
+| `DELETE /api/v1/push/subscriptions` | 退订；支持仅 `{endpoint}`（兼容旧完整 payload）；幂等，跨用户不生效。`pywebpush==2.5.0` 是运行依赖，不再是纯可选 |
 
 ### 按钮动作响应要点
 
