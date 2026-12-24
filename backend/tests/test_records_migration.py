@@ -61,13 +61,13 @@ def test_revision_chain_follows_workspace_sync() -> None:
     config.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
     script = ScriptDirectory.from_config(config)
     heads = script.get_heads()
-    assert heads == ["20261223_0004"]
-    revision = script.get_revision("20261223_0004")
+    assert heads == ["20261224_0005"]
+    revision = script.get_revision("20261224_0005")
     assert revision is not None
-    assert revision.down_revision == "20261222_0003"
-    lineage = [rev.revision for rev in script.walk_revisions(base="base", head="20261223_0004")]
+    assert revision.down_revision == "20261223_0004"
+    lineage = [rev.revision for rev in script.walk_revisions(base="base", head="20261224_0005")]
     assert lineage == [
-        "20261223_0004", "20261222_0003", "20261221_0002", "20261221_0001"
+        "20261224_0005", "20261223_0004", "20261222_0003", "20261221_0002", "20261221_0001"
     ]
 
 

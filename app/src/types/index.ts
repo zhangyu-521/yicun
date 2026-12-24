@@ -262,3 +262,88 @@ export type AssistantActionName =
   | 'confirm_pending_action'
   | 'cancel_pending_action'
   | 'edit_notification'
+
+// ---------------------------------------------------------------------------
+// 周末回顾（站内周报）
+// 契约见 docs/superpowers/specs/2026-12-24-weekly-review-design.md 第 4 节。
+// 金额/分钟/小时一律保留十进制字符串，前端只做展示格式化，不用浮点做金额运算。
+// ---------------------------------------------------------------------------
+
+export interface WeeklyReviewExpensePrevious {
+  total: string
+  count: number
+}
+
+export interface WeeklyReviewExpense {
+  total: string
+  currency: string
+  count: number
+  /** 仅当上一周该板块有可用数据时非空。 */
+  previous: WeeklyReviewExpensePrevious | null
+}
+
+export interface WeeklyReviewExercisePrevious {
+  count: number
+  minutes: string
+}
+
+export interface WeeklyReviewExercise {
+  count: number
+  minutes: string
+  /** 仅当上一周该板块有可用数据时非空。 */
+  previous: WeeklyReviewExercisePrevious | null
+}
+
+export interface WeeklyReviewSleepPrevious {
+  nights: number
+  averageHours: string
+}
+
+export interface WeeklyReviewSleep {
+  nights: number
+  averageHours: string
+  /** 仅当上一周该板块有可用数据时非空。 */
+  previous: WeeklyReviewSleepPrevious | null
+}
+
+export interface WeeklyReviewWorkLog {
+  entries: number
+  tasks: number
+}
+
+export interface WeeklyReviewOtherKind {
+  kind: string
+  name: string
+  count: number
+}
+
+export interface WeeklyReviewDaily {
+  /** 用户本地日历日 YYYY-MM-DD（周一 → 周日，固定 7 条）。 */
+  date: string
+  records: number
+  expenseTotal: string
+}
+
+export interface WeeklyReview {
+  /** 周一，YYYY-MM-DD */
+  weekStart: string
+  /** 周日，YYYY-MM-DD */
+  weekEnd: string
+  timezone: string
+  summary: string
+  expense: WeeklyReviewExpense
+  exercise: WeeklyReviewExercise
+  /** 没有睡眠记录 / 无数值时由接口返回 null，前端不展示该板块。 */
+  sleep: WeeklyReviewSleep | null
+  /** 没有工作日志时由接口返回 null，前端不展示该板块。 */
+  workLog: WeeklyReviewWorkLog | null
+  otherKinds: WeeklyReviewOtherKind[]
+  daily: WeeklyReviewDaily[]
+  /** UTC ISO（Z）或 null；只对当前回顾展示未读。 */
+  seenAt: string | null
+}
+
+/** GET /api/v1/weekly-reviews 的 data.reviews（新→旧）。 */
+export interface WeeklyReviewFeed {
+  reviews: WeeklyReview[]
+}

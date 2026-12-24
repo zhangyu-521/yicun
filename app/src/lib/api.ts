@@ -12,6 +12,7 @@ import type {
   RecordDetail,
   RecordFull,
   UserMessage,
+  WeeklyReview,
 } from '@/types'
 import {
   isRecord,
@@ -25,6 +26,7 @@ import {
   normalizeRecordFull,
   normalizeUserMessage,
 } from '@/lib/normalize'
+import { normalizeWeeklyReview, normalizeWeeklyReviewList } from '@/lib/weeklyReview'
 
 // Empty/default = same-origin `/api/...`. Production Nginx proxies /api to the
 // backend; local `vite`/`vite preview` proxy it to 127.0.0.1:8001. This avoids
@@ -83,6 +85,12 @@ interface RequestOptions {
   token?: string
   body?: unknown
   timeoutMs?: number
+  /**
+   * 401 是否交给全局未授权处理（默认交给，沿用既有行为）。
+   * 周末回顾是登录后的后台静默请求：若它单独拿到 401（例如旧 token / 接口未部署），
+   * 不应抢在聊天、通知、推送之前把用户登出或弹出全局提示；真正的会话失效仍会由那些请求统一处理。
+   */
+  silentUnauthorized?: boolean
 }
 
 const DEFAULT_TIMEOUT_MS = 20_000
@@ -120,7 +128,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   }
   if (!response.ok) {
     const body = isRecord(payload) ? (payload as ApiErrorBody) : undefined
-    if (response.status === 401 && options.token) notifyUnauthorized()
+    if (response.status === 401 && options.token && !options.silentUnauthorized) notifyUnauthorized()
     throw new ApiError(response.status, body)
   }
   return payload as T
@@ -471,4 +479,49 @@ export function payloadBlocks(payload: Record<string, unknown>): RawAssistantBlo
     blocks.push({ id, type, ...(schemaVersion !== undefined ? { schemaVersion } : {}), props: raw.props })
   })
   return blocks
+}
+
+// ---------------------------------------------------------------------------
+// 周末回顾（站内周报）
+// 均为登录后的后台静默请求：失败只进入 hook 的 error 状态，绝不弹全局错误或触发全局登出。
+// ---------------------------------------------------------------------------
+
+/** GET /api/v1/weekly-reviews/current：最近一个已结束完整自然周的回顾；空周返回 null。 */
+export async function fetchCurrentWeeklyReviewRequest(token: string): Promise<WeeklyReview | null> {
+  const response = await request<unknown>('/api/v1/weekly-reviews/current', {
+    token,
+    silentUnauthorized: true,
+  })
+  const data = recordOf(response)
+  if (data.review === null || data.review === undefined) return null
+  const review = normalizeWeeklyReview(data.review)
+  if (!review) throw malformed('上周回顾暂时无法读取，请稍后重试。')
+  return review
+}
+
+/** GET /api/v1/weekly-reviews?limit=…：最近有记录的周（新→旧，可能包含当前周）。 */
+export async function fetchWeeklyReviewsRequest(token: string, limit = 12): Promise<WeeklyReview[]> {
+  const safeLimit = Number.isFinite(limit) ? Math.min(52, Math.max(1, Math.trunc(limit))) : 12
+  const response = await request<unknown>(`/api/v1/weekly-reviews?limit=${safeLimit}`, {
+    token,
+    silentUnauthorized: true,
+  })
+  const data = recordOf(response)
+  return normalizeWeeklyReviewList(data.reviews)
+}
+
+/** POST /api/v1/weekly-reviews/{weekStart}/seen：幂等标记已读，返回含最新 seenAt 的回顾。 */
+export async function markWeeklyReviewSeenRequest(token: string, weekStart: string): Promise<WeeklyReview> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(weekStart)) {
+    throw malformed('回顾的日期格式不正确，请稍后重试。')
+  }
+  const response = await request<unknown>(`/api/v1/weekly-reviews/${encodeURIComponent(weekStart)}/seen`, {
+    method: 'POST',
+    token,
+    silentUnauthorized: true,
+  })
+  const data = recordOf(response)
+  const review = normalizeWeeklyReview(data.review)
+  if (!review) throw malformed('回顾的已读状态暂时无法确认，请稍后重试。')
+  return review
 }

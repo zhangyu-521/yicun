@@ -17,6 +17,7 @@ from app.api.routes.notifications import (
 )
 from app.api.routes.record_kinds import router as record_kinds_router
 from app.api.routes.records import router as records_router
+from app.api.routes.weekly_reviews import router as weekly_reviews_router
 from app.core.config import get_settings
 from app.core.errors import install_error_handlers
 from app.db.init_db import init_db
@@ -80,6 +81,11 @@ app.include_router(
 )
 app.include_router(push_router, prefix="/api/v1/push", tags=["push"])
 app.include_router(chat_router, prefix="/api/v1/chat", tags=["chat"])
+app.include_router(
+    weekly_reviews_router,
+    prefix="/api/v1/weekly-reviews",
+    tags=["weekly-reviews"],
+)
 app.include_router(
     assistant_actions_router, prefix="/api/v1", tags=["assistant-actions"]
 )

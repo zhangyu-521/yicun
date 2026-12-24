@@ -8,6 +8,7 @@ from app.models.notifications import (
 )
 from app.models.records import Record, RecordKind, RecordMetric
 from app.models.user import User
+from app.models.weekly_reviews import WeeklyReviewSeen
 
 __all__ = [
     "AssistantBlock",
@@ -21,4 +22,5 @@ __all__ = [
     "UserPushSubscription",
     "UserSetting",
     "User",
+    "WeeklyReviewSeen",
 ]

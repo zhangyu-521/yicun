@@ -14,6 +14,7 @@ import {
   LoaderCircle,
   LogIn,
   LogOut,
+  NotebookTabs,
   ReceiptText,
   RefreshCw,
   UserRound,
@@ -23,11 +24,14 @@ import { useAuth } from '@/store/AuthContext'
 import { useChat } from '@/hooks/useChat'
 import { useNotifications } from '@/hooks/useNotifications'
 import { usePushNotifications } from '@/hooks/usePushNotifications'
+import { useWeeklyReview } from '@/hooks/useWeeklyReview'
 import { AuthDialog } from '@/components/AuthDialog'
 import { Composer } from '@/components/chat/Composer'
 import { MessageItem } from '@/components/chat/MessageItem'
 import { ThinkingIndicator } from '@/components/chat/ThinkingIndicator'
 import { NotificationSheet } from '@/components/chat/NotificationSheet'
+import { WeeklyReviewBanner } from '@/components/chat/WeeklyReviewBanner'
+import { WeeklyReviewSheet } from '@/components/chat/WeeklyReviewSheet'
 import { RecordEditDialog } from '@/components/chat/RecordEditDialog'
 import { ReminderEditDialog } from '@/components/chat/ReminderEditDialog'
 import { UndoConfirmDialog } from '@/components/chat/UndoConfirmDialog'
@@ -100,11 +104,13 @@ function ChatWorkspace({ session, pendingIntent, onConsumePending, onRequestAuth
   const chat = useChat(token)
   const notifications = useNotifications(token)
   const push = usePushNotifications(token)
+  const weekly = useWeeklyReview(token)
   const refreshNotifications = notifications.refresh
   const refreshPush = push.refresh
 
   const [draft, setDraft] = useState('')
   const [sheetOpen, setSheetOpen] = useState(false)
+  const [weeklyOpen, setWeeklyOpen] = useState(false)
   const [loggingOut, setLoggingOut] = useState(false)
   const [reminderEditing, setReminderEditing] = useState<ReminderBlockModel | null>(null)
   const [undoRequest, setUndoRequest] = useState<UndoRequest | null>(null)
@@ -121,6 +127,11 @@ function ChatWorkspace({ session, pendingIntent, onConsumePending, onRequestAuth
   const autoSentRef = useRef(false)
   const preserveRef = useRef<{ prevHeight: number; prevTop: number } | null>(null)
   const undoResolveRef = useRef<((result: { ok: boolean; message?: string }) => void) | null>(null)
+  const weeklyTriggerRef = useRef<HTMLButtonElement>(null)
+  // 本次打开回顾面板期间已经尝试过标记已读的周：失败后不因 refresh 自动反复 POST；再次打开时重试。
+  const weeklySeenAttemptRef = useRef<string | null>(null)
+  const weeklyCurrent = weekly.current
+  const weeklyMarkSeen = weekly.markSeen
 
   const timeline = chat.timeline
   const timelineLength = timeline.length
@@ -344,6 +355,30 @@ function ChatWorkspace({ session, pendingIntent, onConsumePending, onRequestAuth
     if (!accepted) forceScrollRef.current = false
   }
 
+  function openWeekly() {
+    setSheetOpen(false)
+    setWeeklyOpen(true)
+    // 打开面板时同时刷新 current 与往期（跨周后上一周要立刻进入往期）。
+    void weekly.refresh()
+  }
+
+  function handleWeeklyOpenChange(next: boolean) {
+    setWeeklyOpen(next)
+  }
+
+  // 打开即标记已读：只有当前回顾未读时才 POST；成功后 current.seenAt 更新 → Banner 收起、页头未读点消失。
+  // 失败时保持未读、面板照常可读；本次打开不自动重试，关闭再打开（或点面板里的「再试一次」）会重试。
+  useEffect(() => {
+    if (!weeklyOpen) {
+      weeklySeenAttemptRef.current = null
+      return
+    }
+    if (!weeklyCurrent || weeklyCurrent.seenAt) return
+    if (weeklySeenAttemptRef.current === weeklyCurrent.weekStart) return
+    weeklySeenAttemptRef.current = weeklyCurrent.weekStart
+    void weeklyMarkSeen(weeklyCurrent.weekStart)
+  }, [weeklyOpen, weeklyCurrent, weeklyMarkSeen])
+
   // Service Worker 在 notificationclick 里聚焦已有窗口后 postMessage；这里打开通知面板并刷新。
   // 只承诺“回到通知列表”，不承诺精确定位到某条聊天消息。
   useEffect(() => {
@@ -354,6 +389,8 @@ function ChatWorkspace({ session, pendingIntent, onConsumePending, onRequestAuth
       const data: unknown = event.data
       if (!isRecord(data) || typeof data.type !== 'string') return
       if (data.type === 'yicun:notification-click') {
+        // 通知面板与回顾面板互斥，避免两个 Sheet 同时打开。
+        setWeeklyOpen(false)
         setSheetOpen(true)
         void refreshNotifications()
         void refreshPush()
@@ -386,6 +423,7 @@ function ChatWorkspace({ session, pendingIntent, onConsumePending, onRequestAuth
   }
 
   async function handleOpenNotification(notification: NotificationView) {
+    setWeeklyOpen(false)
     setSheetOpen(false)
     const located = await chat.revealNotification(notification)
     if (located) {
@@ -444,8 +482,30 @@ function ChatWorkspace({ session, pendingIntent, onConsumePending, onRequestAuth
             {session ? (
               <>
                 <button
+                  ref={weeklyTriggerRef}
+                  type="button"
+                  data-testid="weekly-review-trigger"
+                  data-unread={weekly.hasUnread ? 'true' : 'false'}
+                  onClick={openWeekly}
+                  aria-label={weekly.hasUnread ? '回顾，有未读的上周回顾' : '回顾'}
+                  aria-haspopup="dialog"
+                  title="回顾"
+                  className="relative inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-full px-2.5 text-[13px] font-medium text-[var(--ink-600)] transition-colors hover:bg-[var(--nav-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] sm:px-3"
+                >
+                  <NotebookTabs className="size-[18px]" aria-hidden="true" />
+                  <span className="hidden sm:inline">回顾</span>
+                  {weekly.hasUnread && (
+                    <span
+                      data-testid="weekly-review-unread-dot"
+                      aria-hidden="true"
+                      className="weekly-unread-dot absolute right-1 top-1.5 size-2 rounded-full"
+                    />
+                  )}
+                </button>
+                <button
                   type="button"
                   onClick={() => {
+                    setWeeklyOpen(false)
                     setSheetOpen(true)
                     void notifications.refresh()
                     void push.refresh()
@@ -501,6 +561,10 @@ function ChatWorkspace({ session, pendingIntent, onConsumePending, onRequestAuth
           </div>
         </div>
       </header>
+
+      {session && weekly.current && !weekly.current.seenAt && (
+        <WeeklyReviewBanner review={weekly.current} onOpen={openWeekly} />
+      )}
 
       <div
         ref={scrollRef}
@@ -644,20 +708,28 @@ function ChatWorkspace({ session, pendingIntent, onConsumePending, onRequestAuth
       </div>
 
       {session && (
-        <NotificationSheet
-          open={sheetOpen}
-          onOpenChange={setSheetOpen}
-          notifications={notifications.notifications}
-          unreadCount={unreadCount}
-          loading={notifications.loading}
-          refreshing={notifications.refreshing}
-          loaded={notifications.loaded}
-          error={notifications.error}
-          onRefresh={notifications.refresh}
-          onRead={notifications.markRead}
-          onOpenNotification={handleOpenNotification}
-          push={push}
-        />
+        <>
+          <NotificationSheet
+            open={sheetOpen}
+            onOpenChange={setSheetOpen}
+            notifications={notifications.notifications}
+            unreadCount={unreadCount}
+            loading={notifications.loading}
+            refreshing={notifications.refreshing}
+            loaded={notifications.loaded}
+            error={notifications.error}
+            onRefresh={notifications.refresh}
+            onRead={notifications.markRead}
+            onOpenNotification={handleOpenNotification}
+            push={push}
+          />
+          <WeeklyReviewSheet
+            open={weeklyOpen}
+            onOpenChange={handleWeeklyOpenChange}
+            weekly={weekly}
+            onRestoreFocus={() => weeklyTriggerRef.current?.focus({ preventScroll: true })}
+          />
+        </>
       )}
 
       <RecordEditDialog

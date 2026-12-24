@@ -351,6 +351,15 @@ export async function setupPushApp(page: Page, options: SetupOptions = {}): Prom
     await fulfillJson(route, 200, { data: { notifications: api.notifications, unreadCount: unread } })
   })
 
+  // 页头回顾入口会在登录后静默读取周报；本 spec 不关心回顾，默认返回空，避免打到真实后端。
+  await page.route(/\/api\/v1\/weekly-reviews\/current$/, async (route) => {
+    await fulfillJson(route, 200, { data: { review: null } })
+  })
+
+  await page.route(/\/api\/v1\/weekly-reviews\?/, async (route) => {
+    await fulfillJson(route, 200, { data: { reviews: [] } })
+  })
+
   const mockConfig: PushMockConfig = {
     ...DEFAULT_MOCK,
     ...options.mock,

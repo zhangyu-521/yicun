@@ -10,6 +10,7 @@ FastAPI + SQLAlchemy 2 + MySQL + Alembic。整个产品的业务入口是一个�
 - 对话与 Generative UI：`chat_messages`、`assistant_blocks`，七类注册块（记录卡/统计卡/图表/日历/确认/提醒卡/推荐问题）。
 - 模型适配层 `app/ai`：配置密钥后用 OpenAI-compatible 工具调用；无密钥时用本地确定性中文规则演示，能力有限，生产请接真实模型。
 - 通知表即持久队列：独立 worker 到点投递站内通知，可选 Web Push，支持取消、免打扰、总开关与防重；当前有每用户 50 条 scheduled 上限（不是发送频控），主动通知日/周上限字段尚未执行。
+- 站内「周末回顾」：按用户时区在每周一自然切到刚结束的完整自然周（周一至周日），由读取时即时计算支出、锻炼、睡眠、工作日志、其它种类与上一周对比；只持久化已读标记，不存快照、不调用模型、不依赖 Web Push/系统通知。详情见 [周末回顾设计](../docs/superpowers/specs/2026-12-24-weekly-review-design.md)。
 
 ## 本地启动
 
@@ -70,6 +71,9 @@ Copy-Item .env.example .env
 | `GET /api/v1/push/config` | 当前登录用户读取 Web Push 配置：`{enabled, publicKey}`（仅公钥；未启用为 false/null） |
 | `POST /api/v1/push/subscriptions` | 登记/更新浏览器订阅 `{endpoint,p256dh,auth,expiresAt?}`；未启用 503 `PUSH_NOT_CONFIGURED`；每用户活跃上限 10（超限 409 `PUSH_SUBSCRIPTION_LIMIT`）；同 endpoint 换账号 409 `PUSH_ENDPOINT_CONFLICT`；不回传端点或密钥 |
 | `DELETE /api/v1/push/subscriptions` | 退订；支持仅 `{endpoint}`（兼容旧完整 payload）；幂等，跨用户不生效。`pywebpush==2.5.0` 是运行依赖，不再是纯可选 |
+| `GET /api/v1/weekly-reviews/current` | 当前回顾（最近一个已结束的本地自然周，周一至周日）；该周无 active 记录时 `data.review = null` |
+| `GET /api/v1/weekly-reviews?limit=12` | 最近 `limit`（1..52）个有 active 记录的周的回顾，新→旧；**包含当前回顾周**（前端展示往期时按 `weekStart` 排除并请求 `limit=13`） |
+| `POST /api/v1/weekly-reviews/{weekStart}/seen` | 幂等标记该已完成周已读；非周一/未结束周/无记录周返回 404 `WEEKLY_REVIEW_NOT_FOUND`，日期格式非法或 `limit` 越界走现有 400 `VALIDATION_ERROR` |
 
 ### 按钮动作响应要点
 
@@ -101,6 +105,6 @@ Copy-Item .env.example .env
 .\.venv\Scripts\python.exe -m alembic current
 ```
 
-单元/接口测试使用 SQLite 内存或隔离数据库，不需要真实模型或 MySQL；本地 MySQL 已按迁移链升级到 `20261223_0004`。旧业务表不随新迁移自动删除，历史迁移保留用于已部署环境升级。
+单元/接口测试使用 SQLite 内存或隔离数据库，不需要真实模型或 MySQL；本地 MySQL 已按迁移链升级到 `20261224_0005`。旧业务表不随新迁移自动删除，历史迁移保留用于已部署环境升级。
 
 目录结构：`app/ai`（provider 适配）、`app/models`（核心与辅助表）、`app/schemas`（严格入参/块 props）、`app/services`（记录/统计/块/动作/聊天/工具/通知）、`app/api/routes`、`app/workers/notifier.py`、`migrations/versions/`（`20261222_0003_chat_records.py` 建表、`20261223_0004_chat_message_trace.py` 加 trace 列）、`tests/`。
