@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test'
 import path from 'node:path'
 import type { WeeklyReview } from '../src/types'
 
@@ -136,6 +136,23 @@ function nextReview(): WeeklyReview {
   }
 }
 
+/** 站内通知样例：默认一条未读的「喝水提醒」，可按需覆盖状态 / 标题。 */
+function notificationItem(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  const now = new Date().toISOString()
+  return {
+    id: 'notif-mobile-1',
+    title: '喝水提醒',
+    body: '该喝一杯水啦。',
+    payload: {},
+    deliverAt: now,
+    timezone: 'Asia/Shanghai',
+    status: 'sent',
+    createdAt: now,
+    version: 1,
+    ...overrides,
+  }
+}
+
 interface SeenResponse {
   status?: number
   body?: unknown
@@ -151,6 +168,10 @@ interface WeeklyApiState {
   historyRequests: number
   chatRequests: number
   notificationsRequests: number
+  pushConfigRequests: number
+  notifications: Array<Record<string, unknown>>
+  /** 覆盖通知接口返回的未读数；null 表示按 status === 'sent' 计数。 */
+  notificationUnreadCount: number | null
   seenRequests: Array<{ weekStart: string; method: string; authorization: string | null }>
   seenResponses: SeenResponse[]
   currentGate: Promise<void> | null
@@ -170,6 +191,9 @@ interface SetupOptions {
   seenResponses?: SeenResponse[]
   /** 让 current 请求挂起，用来断言加载骨架。 */
   holdCurrent?: Promise<void>
+  /** 通知列表与未读数（移动端菜单的通知徽标 / 通知面板用例使用）。 */
+  notifications?: Array<Record<string, unknown>>
+  notificationUnreadCount?: number
 }
 
 async function fulfillJson(
@@ -194,6 +218,9 @@ async function setupWeeklyApp(page: Page, options: SetupOptions = {}): Promise<W
     historyRequests: 0,
     chatRequests: 0,
     notificationsRequests: 0,
+    pushConfigRequests: 0,
+    notifications: options.notifications ?? [],
+    notificationUnreadCount: options.notificationUnreadCount ?? null,
     seenRequests: [],
     seenResponses: [...(options.seenResponses ?? [])],
     currentGate: options.holdCurrent ?? null,
@@ -219,10 +246,13 @@ async function setupWeeklyApp(page: Page, options: SetupOptions = {}): Promise<W
 
   await page.route(/\/api\/v1\/notifications\?/, async (route) => {
     api.notificationsRequests += 1
-    await fulfillJson(route, 200, { data: { notifications: [], unreadCount: 0 } })
+    const unread = api.notificationUnreadCount
+      ?? api.notifications.filter((item) => item.status === 'sent').length
+    await fulfillJson(route, 200, { data: { notifications: api.notifications, unreadCount: unread } })
   })
 
   await page.route(/\/api\/v1\/push\/config$/, async (route) => {
+    api.pushConfigRequests += 1
     await fulfillJson(route, 200, { data: { enabled: false, publicKey: null } })
   })
 
@@ -295,8 +325,34 @@ async function setupWeeklyApp(page: Page, options: SetupOptions = {}): Promise<W
   })
 
   await page.goto('/')
-  await expect(page.getByTestId('weekly-review-trigger')).toBeVisible()
+  // 桌面（≥640px）等桌面「回顾」入口；手机（<640px）该入口隐藏，等页头唯一的菜单按钮。
+  if (usesMobileHeader(page)) await expect(page.getByTestId('mobile-menu-trigger')).toBeVisible()
+  else await expect(page.getByTestId('weekly-review-trigger')).toBeVisible()
   return api
+}
+
+/** 与 Tailwind `sm` 断点一致：视口宽度 <640px 时页头只显示品牌 + 菜单按钮。 */
+function usesMobileHeader(page: Page): boolean {
+  return (page.viewportSize()?.width ?? 1280) < 640
+}
+
+/** 390×844 手机上下文（isMobile / hasTouch / zh-CN），与既有 390px 用例保持一致。 */
+async function newMobileSession(browser: Browser): Promise<{ context: BrowserContext; page: Page }> {
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+    locale: 'zh-CN',
+  })
+  const page = await context.newPage()
+  return { context, page }
+}
+
+async function openMobileMenu(page: Page) {
+  await page.getByTestId('mobile-menu-trigger').click()
+  const menu = page.getByTestId('mobile-menu-sheet')
+  await expect(menu).toBeVisible()
+  return menu
 }
 
 test('1. 未读当前回顾：首屏 Banner 展示日期、摘要与关键数字，且整卡是单一可交互元素', async ({ page }) => {
@@ -311,12 +367,33 @@ test('1. 未读当前回顾：首屏 Banner 展示日期、摘要与关键数字
   await expect(banner).toContainText('¥356.00')
   await expect(banner).toContainText('3 次 · 128 分钟')
   await expect(banner).toContainText('7.2 小时')
-  await expect(banner).toContainText('翻开回顾')
+
+  // 文案清理：英文 eyebrow、周序号/年份小字、文字 CTA 都不再出现。
+  await expect(banner).not.toContainText('Weekly Review')
+  await expect(banner).not.toContainText('2026')
+  await expect(banner).not.toContainText('W51')
+  await expect(banner).not.toContainText('翻开回顾')
+  await expect(banner).not.toContainText('→')
+  // CTA 只剩一枚 aria-hidden 的圆形箭头图标（无可见文字）。
+  const cta = banner.getByTestId('weekly-review-cta')
+  await expect(cta).toHaveAttribute('aria-hidden', 'true')
+  await expect(cta).toHaveText('')
+  await expect(cta.locator('svg')).toHaveCount(1)
+  // 完整描述仍保留在整卡唯一的 aria-label 上。
+  await expect(banner).toHaveAttribute(
+    'aria-label',
+    '12.14 – 12.20 的上周回顾：这一周你花了 ¥356.00，锻炼了 3 次、共 128 分钟。 支出 ¥356.00，锻炼 3 次、128 分钟，平均睡眠 7.2 小时。翻开查看。',
+  )
 
   // 整卡是单一 <button>：内部不得再嵌 button / a。
   await expect(banner.locator('button, a')).toHaveCount(0)
 
   const trigger = page.getByTestId('weekly-review-trigger')
+  // 桌面 1440：原有快捷入口保持不变；移动端菜单按钮不出现。
+  await expect(trigger).toBeVisible()
+  await expect(page.getByRole('button', { name: /^通知，没有未读$/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: '退出登录' })).toBeVisible()
+  await expect(page.getByTestId('mobile-menu-trigger')).toBeHidden()
   await expect(trigger).toHaveAttribute('data-unread', 'true')
   await expect(trigger).toHaveAttribute('aria-label', '回顾，有未读的上周回顾')
   await expect(page.getByTestId('weekly-review-unread-dot')).toBeVisible()
@@ -353,7 +430,30 @@ test('2. 点击 Banner：面板展示完整统计 / 中性环比 / 七日足迹�
   const sheet = page.getByTestId('weekly-review-sheet')
   await expect(sheet).toBeVisible()
   await expect(sheet.getByRole('heading', { name: '回顾', exact: true })).toBeVisible()
-  await expect(sheet.getByText('每一周，都值得被轻轻翻过。')).toBeVisible()
+  // 解释性描述不再可见（只保留 sr-only 语义，见用例 10）。
+  await expect(sheet.getByText('每一周，都值得被轻轻翻过。')).toHaveCount(0)
+
+  // 文案清理：英文装饰 / 编号 / 印章 / 小标题 / 页脚 / 说明段都不再出现。
+  for (const removed of [
+    'Weekly Review',
+    'In the Margins',
+    'Seven Days',
+    'Earlier Weeks',
+    'Expense',
+    'Exercise',
+    'Sleep',
+    'Work Log',
+    'Also Noted',
+    '还有这些',
+    '一周一周，轻轻记下',
+    '从周一到周日',
+    '每一周，都值得被轻轻翻过',
+    '2026 年',
+    '2026 ·',
+    'W51',
+  ]) {
+    await expect(sheet).not.toContainText(removed)
+  }
 
   await expect(sheet.getByTestId('weekly-review-range')).toHaveText('12.14 – 12.20')
   await expect(sheet.getByTestId('weekly-review-summary')).toContainText('这一周你花了 ¥356.00，锻炼了 3 次、共 128 分钟。')
@@ -392,6 +492,9 @@ test('2. 点击 Banner：面板展示完整统计 / 中性环比 / 七日足迹�
     els.map((el) => el.getAttribute('data-week')),
   )
   expect(archiveWeeks).toEqual(['2026-12-07', '2026-11-30'])
+  // 往期条目只留日期范围 + 摘要，不再带 W50 之类的周序号小字。
+  await expect(archive.getByTestId('weekly-past-item').nth(0)).not.toContainText(/W\d{2}/)
+  await expect(archive.getByTestId('weekly-past-item').nth(1)).not.toContainText(/W\d{2}/)
 
   // 打开即标记已读：POST 恰好一次，带 Authorization
   await expect.poll(() => api.seenRequests.length).toBe(1)
@@ -431,13 +534,18 @@ test('3. 页头「回顾」随时可开：空周显示温和空状态、无 Bann
   await trigger.click()
   const sheet = page.getByTestId('weekly-review-sheet')
   await expect(sheet).toBeVisible()
-  await expect(sheet.getByTestId('weekly-review-empty')).toBeVisible()
-  await expect(sheet.getByTestId('weekly-review-empty')).toContainText(
-    '上周还没有记录，本周记下的第一笔，下周会出现在这里。',
-  )
+  const empty = sheet.getByTestId('weekly-review-empty')
+  await expect(empty).toBeVisible()
+  // 空状态只留一行「上周没有记录」：旧的「这一页，先留白」与长句都不再出现。
+  await expect(empty).toHaveText('上周没有记录')
+  await expect(sheet).not.toContainText('这一页，先留白')
+  await expect(sheet).not.toContainText('上周还没有记录')
+  await expect(sheet).not.toContainText('本周记下的第一笔')
   await expect(sheet.getByTestId('weekly-review-error')).toHaveCount(0)
   await expect(sheet.getByTestId('weekly-past-item')).toHaveCount(0)
-  await expect(sheet.getByTestId('weekly-review-archive')).toContainText('更早的周记，会在这里慢慢叠起来。')
+  await expect(sheet.getByTestId('weekly-review-archive')).toContainText('暂无往期')
+  await expect(sheet).not.toContainText('更早的周记')
+  await expect(sheet).not.toContainText('慢慢叠起来')
   expect(api.seenRequests).toEqual([])
 
   await sheet.getByTestId('weekly-close').click()
@@ -578,6 +686,10 @@ test('6. 接口失败：面板显示错误 + 重试，不阻塞聊天；重试�
   await expect(errorBox).toBeVisible()
   await expect(errorBox).toContainText('回顾暂时没有加载出来')
   await expect(errorBox).toContainText(ERROR_MESSAGE)
+  // 错误页不再附带安慰句；错误标题、具体错误信息与重试按钮保留。
+  await expect(errorBox).not.toContainText('回顾读不出来时')
+  await expect(errorBox).not.toContainText('聊天和记录都不受影响')
+  await expect(errorBox.getByTestId('weekly-review-retry')).toContainText('重试')
   await expect(sheet.getByTestId('weekly-review-empty')).toHaveCount(0)
   // 错误态下仍不出现 Banner（current 未成功加载，不假装有回顾）
   await expect(page.getByTestId('weekly-review-banner')).toHaveCount(0)
@@ -617,7 +729,12 @@ test('7. 标记已读失败：Banner 保留未读、面板可读；本次不反�
   await expect.poll(() => api.seenRequests.length).toBe(1)
 
   // 失败：未读保留，但回顾内容照常可读，并给出不打断阅读的提示
-  await expect(sheet.getByTestId('weekly-seen-notice')).toBeVisible()
+  const seenNotice = sheet.getByTestId('weekly-seen-notice')
+  await expect(seenNotice).toBeVisible()
+  await expect(seenNotice).toContainText('已读状态未同步')
+  await expect(seenNotice).not.toContainText('已读状态暂时没有同步成功')
+  await expect(seenNotice).not.toContainText('回顾内容不受影响')
+  await expect(seenNotice.getByTestId('weekly-seen-retry')).toHaveText('再试一次')
   await expect(sheet.getByTestId('weekly-review-expense')).toHaveText('¥356.00')
   await expect(sheet.getByTestId('weekly-review-summary')).toContainText('这一周你花了 ¥356.00')
   const trigger = page.getByTestId('weekly-review-trigger')
@@ -653,14 +770,8 @@ test('7. 标记已读失败：Banner 保留未读、面板可读；本次不反�
   await expect(page.getByTestId('weekly-review-banner')).toHaveCount(0)
 })
 
-test('8. 390px 手机：长昵称 / 长文案 / 大金额下 Banner 与面板都不横向溢出', async ({ browser }) => {
-  const context = await browser.newContext({
-    viewport: { width: 390, height: 844 },
-    isMobile: true,
-    hasTouch: true,
-    locale: 'zh-CN',
-  })
-  const page = await context.newPage()
+test('8. 390px 手机：页头只有品牌+菜单按钮；长昵称 / 长文案 / 大金额下 Banner 与面板都不横向溢出', async ({ browser }) => {
+  const { context, page } = await newMobileSession(browser)
 
   const longReview = currentReview({
     summary:
@@ -674,11 +785,27 @@ test('8. 390px 手机：长昵称 / 长文案 / 大金额下 Banner 与面板都
       { kind: 'reading', name: '阅读', count: 3 },
     ],
   })
-  await setupWeeklyApp(page, {
+  const api = await setupWeeklyApp(page, {
     current: longReview,
     reviews: [longReview, previousReview(), olderReview()],
     displayName: '一个名字特别特别长的验收用户',
   })
+
+  // 页头：手机只留品牌「一寸」+ 唯一的菜单按钮；桌面四件套仍在 DOM 但隐藏。
+  const menuTrigger = page.getByTestId('mobile-menu-trigger')
+  await expect(menuTrigger).toBeVisible()
+  await expect(menuTrigger).toHaveAttribute('aria-label', '打开菜单，有未读内容')
+  await expect(menuTrigger).toHaveAttribute('aria-haspopup', 'dialog')
+  await expect(page.getByTestId('mobile-menu-unread-dot')).toBeVisible()
+  await expect(page.getByTestId('mobile-menu-unread-dot')).toHaveAttribute('aria-hidden', 'true')
+  await expect(page.locator('header button:visible')).toHaveCount(1)
+  await expect(page.locator('header button:visible')).toHaveAttribute('data-testid', 'mobile-menu-trigger')
+  expect((await page.locator('header').innerText()).trim()).toBe('一寸')
+  await expect(page.locator('header h1')).toHaveText('一寸')
+  await expect(page.getByTestId('weekly-review-trigger')).toBeHidden()
+  await expect(page.getByRole('button', { name: /^通知，/ })).toBeHidden()
+  await expect(page.getByRole('button', { name: '退出登录' })).toBeHidden()
+  await expect(page.locator('header [title^="当前账号："]')).toBeHidden()
 
   const banner = page.getByTestId('weekly-review-banner')
   await expect(banner).toBeVisible()
@@ -702,7 +829,7 @@ test('8. 390px 手机：长昵称 / 长文案 / 大金额下 Banner 与面板都
         docOverflow: document.documentElement.scrollWidth - window.innerWidth,
         bodyOverflow: document.body.scrollWidth - window.innerWidth,
         headerOverflow: header ? header.scrollWidth - header.clientWidth : 0,
-        trigger: rect(document.querySelector('[data-testid="weekly-review-trigger"]')),
+        trigger: rect(document.querySelector('[data-testid="mobile-menu-trigger"]')),
         banner: rect(document.querySelector('[data-testid="weekly-review-banner"]')),
         sheet: rect(sheet),
         sheetOverflow: sheet ? sheet.scrollWidth - sheet.clientWidth : 0,
@@ -724,15 +851,20 @@ test('8. 390px 手机：长昵称 / 长文案 / 大金额下 Banner 与面板都
   expect(before.banner).not.toBeNull()
   expect(before.trigger!.left).toBeGreaterThanOrEqual(0)
   expect(before.trigger!.right).toBeLessThanOrEqual(391)
+  expect(before.trigger!.width).toBeGreaterThanOrEqual(40)
   expect(before.banner!.left).toBeGreaterThanOrEqual(0)
   expect(before.banner!.right).toBeLessThanOrEqual(391)
 
-  // 打开面板：抽屉全宽、内容单列可换行、七日足迹与往期项都在屏内
-  await banner.click()
+  // 打开面板：手机从菜单进入「回顾」；抽屉全宽、内容单列可换行、七日足迹与往期项都在屏内
+  const menu = await openMobileMenu(page)
+  await menu.getByTestId('mobile-menu-weekly').click()
+  await expect(menu).toHaveCount(0)
   const sheet = page.getByTestId('weekly-review-sheet')
   await expect(sheet).toBeVisible()
   await expect(sheet.getByTestId('weekly-review-detail')).toBeVisible()
   await expect(sheet.getByTestId('weekly-review-expense')).toContainText('¥12,345.60')
+  await expect.poll(() => api.seenRequests.length).toBe(1)
+  await expect(page.getByTestId('weekly-review-banner')).toHaveCount(0)
   // 抽屉有 500ms 的滑入动画；等动画结束再量真实布局，避免量到 transform 中的中间帧。
   await page.waitForTimeout(650)
 
@@ -848,7 +980,10 @@ test('10. 可访问性：未读名称、SheetTitle/Description、七日 aria-lab
   expect(labelledBy).toBeTruthy()
   expect(describedBy).toBeTruthy()
   await expect(page.locator(`[id="${labelledBy}"]`)).toHaveText('回顾')
-  await expect(page.locator(`[id="${describedBy}"]`)).toContainText('每一周，都值得被轻轻翻过。')
+  // 描述只剩屏幕阅读器可读的「每周回顾」，不再有可见的解释句。
+  await expect(page.locator(`[id="${describedBy}"]`)).toHaveText('每周回顾')
+  await expect(page.locator(`[id="${describedBy}"]`)).toHaveClass(/sr-only/)
+  await expect(sheet).not.toContainText('每一周，都值得被轻轻翻过')
 
   // 七日足迹：ol（列表）+ 每日 aria-label（日期、条数、支出），不只靠柱高 / 颜色
   const footprint = sheet.getByRole('list', { name: '七日足迹：周一至周日每日记录条数与支出' })
@@ -1012,4 +1147,383 @@ test('15. 已读失败后点面板「刷新」：显式刷新会重试标记已�
   await expect(sheet.getByTestId('weekly-seen-notice')).toHaveCount(0)
   await expect(page.getByTestId('weekly-review-trigger')).toHaveAttribute('aria-label', '回顾')
   await expect(sheet.getByTestId('weekly-review-detail')).toBeVisible()
+})
+
+// ---------------------------------------------------------------------------
+// 移动端头部与底部菜单（<640px）
+// ---------------------------------------------------------------------------
+
+test('16. 390px 移动端头部：登录后只留品牌「一寸」与唯一菜单按钮；未读圆点与 aria-label 正确', async ({ browser }) => {
+  const { context, page } = await newMobileSession(browser)
+  const api = await setupWeeklyApp(page, {
+    current: currentReview(),
+    reviews: [currentReview(), previousReview()],
+    notifications: [],
+  })
+
+  // 等回顾与通知的首轮数据都回来，未读状态稳定后再断言。
+  await expect.poll(() => api.currentRequests).toBeGreaterThanOrEqual(1)
+  await expect.poll(() => api.notificationsRequests).toBeGreaterThanOrEqual(1)
+
+  const trigger = page.getByTestId('mobile-menu-trigger')
+  await expect(trigger).toBeVisible()
+  await expect(trigger).toHaveAttribute('aria-haspopup', 'dialog')
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  await expect(trigger).toHaveAttribute('data-unread', 'true')
+  await expect(trigger).toHaveAttribute('aria-label', '打开菜单，有未读内容')
+  const dot = page.getByTestId('mobile-menu-unread-dot')
+  await expect(dot).toBeVisible()
+  await expect(dot).toHaveAttribute('aria-hidden', 'true')
+
+  // 菜单按钮够大（≥44px）且圆点在按钮内侧右上角，不撑出页头。
+  const geometry = await page.evaluate(() => {
+    const header = document.querySelector('header')!
+    const triggerEl = document.querySelector('[data-testid="mobile-menu-trigger"]')!
+    const dotEl = document.querySelector('[data-testid="mobile-menu-unread-dot"]')!
+    const t = triggerEl.getBoundingClientRect()
+    const d = dotEl.getBoundingClientRect()
+    const h = header.getBoundingClientRect()
+    return {
+      triggerLeft: t.left,
+      triggerRight: t.right,
+      triggerTop: t.top,
+      triggerBottom: t.bottom,
+      triggerWidth: t.width,
+      triggerHeight: t.height,
+      dotLeft: d.left,
+      dotRight: d.right,
+      dotTop: d.top,
+      dotBottom: d.bottom,
+      headerRight: h.right,
+    }
+  })
+  expect(geometry.triggerLeft).toBeGreaterThanOrEqual(0)
+  expect(geometry.triggerRight).toBeLessThanOrEqual(390)
+  expect(geometry.triggerWidth).toBeGreaterThanOrEqual(44)
+  expect(geometry.triggerHeight).toBeGreaterThanOrEqual(44)
+  expect(geometry.dotLeft).toBeGreaterThanOrEqual(geometry.triggerLeft)
+  expect(geometry.dotRight).toBeLessThanOrEqual(geometry.triggerRight)
+  expect(geometry.dotTop).toBeGreaterThanOrEqual(geometry.triggerTop)
+  expect(geometry.dotBottom).toBeLessThanOrEqual(geometry.triggerBottom)
+  expect(geometry.triggerRight).toBeLessThanOrEqual(geometry.headerRight)
+
+  // 页头可见控件只有品牌与菜单按钮；桌面四件套仍在 DOM 中但不可见（display:none，也不可聚焦）。
+  await expect(page.locator('header button:visible')).toHaveCount(1)
+  await expect(page.locator('header button:visible')).toHaveAttribute('data-testid', 'mobile-menu-trigger')
+  await expect(page.locator('header h1')).toHaveText('一寸')
+  expect((await page.locator('header').innerText()).trim()).toBe('一寸')
+  await expect(page.getByTestId('weekly-review-trigger')).toBeHidden()
+  await expect(page.getByRole('button', { name: /^通知，/ })).toBeHidden()
+  await expect(page.getByRole('button', { name: '退出登录' })).toBeHidden()
+  await expect(page.locator('header [title^="当前账号："]')).toBeHidden()
+
+  const overflow = await page.evaluate(() => {
+    const header = document.querySelector('header')
+    return {
+      doc: document.documentElement.scrollWidth - window.innerWidth,
+      body: document.body.scrollWidth - window.innerWidth,
+      header: header ? header.scrollWidth - header.clientWidth : 0,
+    }
+  })
+  expect(overflow.doc).toBeLessThanOrEqual(1)
+  expect(overflow.body).toBeLessThanOrEqual(1)
+  expect(overflow.header).toBeLessThanOrEqual(1)
+
+  await context.close()
+})
+
+test('17. 390px 移动端菜单：用户名/@username/回顾/通知/退出齐全；点回顾开面板并标记已读，关闭回焦菜单按钮', async ({ browser }) => {
+  const { context, page } = await newMobileSession(browser)
+  const api = await setupWeeklyApp(page, {
+    current: currentReview(),
+    reviews: [currentReview(), previousReview(), olderReview()],
+    displayName: '周记验收',
+    notifications: [],
+  })
+
+  const trigger = page.getByTestId('mobile-menu-trigger')
+  await expect(trigger).toHaveAttribute('aria-label', '打开菜单，有未读内容')
+  await expect(page.getByTestId('mobile-menu-unread-dot')).toBeVisible()
+
+  const menu = await openMobileMenu(page)
+  await expect(menu).toHaveAttribute('role', 'dialog')
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true')
+
+  // SheetTitle = displayName，下一行 @username；描述只有 sr-only 的「菜单」。
+  await expect(menu.getByRole('heading', { name: '周记验收' })).toBeVisible()
+  await expect(menu).toContainText('@weekly_e2e')
+  await expect(menu.getByTestId('mobile-menu-weekly')).toContainText('回顾')
+  await expect(menu.getByTestId('mobile-menu-weekly-unread')).toHaveText('新')
+  await expect(menu.getByTestId('mobile-menu-notifications')).toContainText('通知')
+  await expect(menu.getByTestId('mobile-menu-notifications-badge')).toHaveCount(0)
+  await expect(menu.getByTestId('mobile-menu-logout')).toContainText('退出登录')
+  await expect(menu.getByTestId('mobile-menu-logout')).toBeEnabled()
+  await expect(menu.getByTestId('mobile-menu-logout')).toHaveAttribute('data-tone', 'danger')
+  await expect(menu.getByTestId('mobile-menu-weekly')).toHaveAttribute('data-unread', 'true')
+  await expect(menu.getByTestId('mobile-menu-notifications')).toHaveAttribute('data-unread', 'false')
+
+  const labelledBy = await menu.getAttribute('aria-labelledby')
+  const describedBy = await menu.getAttribute('aria-describedby')
+  expect(labelledBy).toBeTruthy()
+  expect(describedBy).toBeTruthy()
+  await expect(page.locator(`[id="${labelledBy}"]`)).toHaveText('周记验收')
+  await expect(page.locator(`[id="${describedBy}"]`)).toHaveText('菜单')
+  await expect(page.locator(`[id="${describedBy}"]`)).toHaveClass(/sr-only/)
+
+  // 不出现说明句 / 英文小字：除 @username 外没有拉丁字母。
+  const menuText = await menu.innerText()
+  expect(menuText).toContain('@weekly_e2e')
+  expect(menuText.replace('@weekly_e2e', '')).not.toMatch(/[A-Za-z]/)
+  for (const removed of ['每一周', 'Weekly Review', '菜单说明', '管理账号', '轻触']) {
+    await expect(menu).not.toContainText(removed)
+  }
+
+  // 打开后焦点进入面板内的第一个可操作元素（关闭按钮），可键盘操作。
+  const closeButton = menu.getByRole('button', { name: '关闭菜单' })
+  await expect(closeButton).toBeVisible()
+  await expect(closeButton).toBeFocused()
+  if (process.env.WEEKLY_REVIEW_SHOTS) {
+    await page.waitForTimeout(550)
+    await page.screenshot({ path: path.join(SHOTS_DIR, 'weekly-review-mobile-menu.png') })
+  }
+
+  // 点「回顾」：菜单先关，回顾面板打开，POST seen 恰好一次，Banner 收起。
+  await menu.getByTestId('mobile-menu-weekly').click()
+  await expect(menu).toHaveCount(0)
+  const sheet = page.getByTestId('weekly-review-sheet')
+  await expect(sheet).toBeVisible()
+  await expect(sheet.getByTestId('weekly-review-detail')).toBeVisible()
+  // 选择菜单动作后焦点应进入新面板，而不是被菜单关闭时抢回旧触发器。
+  await expect(trigger).not.toBeFocused()
+  expect(
+    await page.evaluate(() => Boolean(document.querySelector('[data-testid="weekly-review-sheet"]')?.contains(document.activeElement))),
+  ).toBe(true)
+  await expect(sheet.getByTestId('weekly-review-expense')).toHaveText('¥356.00')
+  await expect.poll(() => api.seenRequests.length).toBe(1)
+  expect(api.seenRequests[0]).toMatchObject({ weekStart: '2026-12-14', method: 'POST' })
+  expect(api.seenRequests[0].authorization).toBe(`Bearer ${TOKEN}`)
+  await expect(page.getByTestId('weekly-review-banner')).toHaveCount(0)
+
+  // 关闭面板（Esc）：<640px 焦点回到菜单按钮，而不是隐藏的桌面「回顾」入口。
+  await page.keyboard.press('Escape')
+  await expect(sheet).toBeHidden()
+  await expect(trigger).toBeFocused()
+  await expect(trigger).not.toHaveAttribute('aria-expanded', 'true')
+
+  // 已读后：菜单按钮不再有未读点，aria-label 回到「打开菜单」。
+  await expect(trigger).toHaveAttribute('data-unread', 'false')
+  await expect(page.getByTestId('mobile-menu-unread-dot')).toHaveCount(0)
+  await expect(trigger).toHaveAttribute('aria-label', '打开菜单')
+
+  // 再开菜单：「新」标记消失，回顾恢复为无未读状态。
+  const menuAgain = await openMobileMenu(page)
+  await expect(menuAgain.getByTestId('mobile-menu-weekly-unread')).toHaveCount(0)
+  await expect(menuAgain.getByTestId('mobile-menu-weekly')).toHaveAttribute('data-unread', 'false')
+  await page.keyboard.press('Escape')
+  await expect(menuAgain).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+
+  await context.close()
+})
+
+test('18. 390px 菜单通知：未读数 >99 显示 99+；点通知关菜单并打开通知面板，刷新通知与浏览器提醒状态', async ({ browser }) => {
+  const { context, page } = await newMobileSession(browser)
+  const api = await setupWeeklyApp(page, {
+    current: currentReview({ seenAt: '2026-12-21T01:30:00.000Z' }),
+    reviews: [currentReview({ seenAt: '2026-12-21T01:30:00.000Z' }), previousReview()],
+    notifications: [
+      notificationItem({ id: 'notif-a', title: '喝水提醒' }),
+      notificationItem({ id: 'notif-b', title: '开会提醒' }),
+    ],
+    notificationUnreadCount: 120,
+  })
+
+  await expect.poll(() => api.notificationsRequests).toBeGreaterThanOrEqual(1)
+  await expect.poll(() => api.pushConfigRequests).toBeGreaterThanOrEqual(1)
+  await expect(page.getByTestId('weekly-review-banner')).toHaveCount(0)
+
+  // 只有通知未读：菜单按钮同样出现未读圆点与「有未读内容」。
+  const trigger = page.getByTestId('mobile-menu-trigger')
+  await expect(trigger).toHaveAttribute('aria-label', '打开菜单，有未读内容')
+  await expect(page.getByTestId('mobile-menu-unread-dot')).toBeVisible()
+
+  const menu = await openMobileMenu(page)
+  await expect(menu.getByTestId('mobile-menu-weekly-unread')).toHaveCount(0)
+  const badge = menu.getByTestId('mobile-menu-notifications-badge')
+  await expect(badge).toHaveText('99+')
+  await expect(menu.getByTestId('mobile-menu-notifications')).toHaveAttribute('data-unread', 'true')
+
+  const notificationsBefore = api.notificationsRequests
+  const pushConfigBefore = api.pushConfigRequests
+  await menu.getByTestId('mobile-menu-notifications').click()
+  await expect(menu).toHaveCount(0)
+
+  // 通知面板打开（与菜单互斥：卸载后整页只剩通知这一个 dialog），并带出通知数据。
+  const sheet = page.locator('[role="dialog"]').filter({ has: page.getByTestId('browser-push-section') })
+  await expect(sheet).toBeVisible()
+  await expect(page.locator('[role="dialog"]')).toHaveCount(1)
+  await expect(trigger).not.toBeFocused()
+  expect(
+    await page.evaluate(() => Boolean(document.querySelector('[data-testid="browser-push-section"]')?.closest('[role="dialog"]')?.contains(document.activeElement))),
+  ).toBe(true)
+  await expect(sheet.getByRole('heading', { name: '通知', exact: true })).toBeVisible()
+  await expect(sheet.getByRole('button', { name: /^未读通知：喝水提醒/ })).toBeVisible()
+  await expect(sheet.getByRole('button', { name: /^未读通知：开会提醒/ })).toBeVisible()
+  // 复用通知刷新与 push 刷新逻辑。
+  await expect.poll(() => api.notificationsRequests).toBeGreaterThan(notificationsBefore)
+  await expect.poll(() => api.pushConfigRequests).toBeGreaterThan(pushConfigBefore)
+
+  await sheet.getByRole('button', { name: '关闭通知' }).click()
+  await expect(sheet).toBeHidden()
+  // 只打开面板不会把通知标成已读：菜单按钮仍有未读点。
+  await expect(trigger).toBeVisible()
+  await expect(page.getByTestId('mobile-menu-unread-dot')).toBeVisible()
+  await expect(trigger).toHaveAttribute('aria-label', '打开菜单，有未读内容')
+
+  await context.close()
+})
+
+test('19. 390px 菜单关闭：Enter 打开；关闭按钮 / Esc / 遮罩都关闭并回焦菜单按钮；长昵称截断不溢出', async ({ browser }) => {
+  const { context, page } = await newMobileSession(browser)
+  const longName = '一个名字特别特别长的验收用户'
+  const api = await setupWeeklyApp(page, { current: null, reviews: [], displayName: longName })
+  await expect.poll(() => api.notificationsRequests).toBeGreaterThanOrEqual(1)
+
+  const trigger = page.getByTestId('mobile-menu-trigger')
+  // 无未读：aria-label 为「打开菜单」，没有圆点。
+  await expect(trigger).toHaveAttribute('aria-label', '打开菜单')
+  await expect(trigger).toHaveAttribute('data-unread', 'false')
+  await expect(page.getByTestId('mobile-menu-unread-dot')).toHaveCount(0)
+
+  // 键盘可达：聚焦菜单按钮按 Enter 打开，焦点进入面板内第一个可操作元素（关闭按钮）。
+  await trigger.focus()
+  await page.keyboard.press('Enter')
+  let menu = page.getByTestId('mobile-menu-sheet')
+  await expect(menu).toBeVisible()
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true')
+  const closeButton = menu.getByRole('button', { name: '关闭菜单' })
+  await expect(closeButton).toBeFocused()
+  await expect(menu.getByRole('heading', { name: longName })).toBeVisible()
+  await expect(menu).toContainText('@weekly_e2e')
+  await expect(menu.getByTestId('mobile-menu-weekly-unread')).toHaveCount(0)
+  await expect(menu.getByTestId('mobile-menu-notifications-badge')).toHaveCount(0)
+
+  // 没有未读时，菜单里除 @username 外不出现任何英文小字。
+  const menuText = await menu.innerText()
+  expect(menuText.replace('@weekly_e2e', '')).not.toMatch(/[A-Za-z]/)
+
+  // 长昵称在 390px 内截断，不产生横向溢出；面板贴底，四个按钮都在屏内且高度 ≥44px。
+  // 底部面板有 500ms 的滑入动画：等它的动画全部结束后再量真实布局，避免量到仍在视口下方滑动的中间帧。
+  await page.waitForFunction(() => {
+    const sheet = document.querySelector('[data-testid="mobile-menu-sheet"]')
+    if (!sheet) return false
+    const running = sheet.getAnimations({ subtree: true }).filter((animation) => animation.playState === 'running')
+    return running.length === 0
+  })
+  const layout = await page.evaluate(() => {
+    const menuEl = document.querySelector('[data-testid="mobile-menu-sheet"]')!
+    const r = menuEl.getBoundingClientRect()
+    const title = menuEl.querySelector('[data-slot="sheet-title"]')
+    const buttons = Array.from(menuEl.querySelectorAll('button')).map((button) => {
+      const b = button.getBoundingClientRect()
+      return { left: b.left, right: b.right, top: b.top, bottom: b.bottom, height: b.height }
+    })
+    return {
+      docOverflow: document.documentElement.scrollWidth - window.innerWidth,
+      bodyOverflow: document.body.scrollWidth - window.innerWidth,
+      menu: { left: r.left, right: r.right, top: r.top, bottom: r.bottom },
+      menuOverflow: menuEl.scrollWidth - menuEl.clientWidth,
+      title: title
+        ? { clientWidth: title.clientWidth, scrollWidth: title.scrollWidth, right: title.getBoundingClientRect().right }
+        : null,
+      buttons,
+    }
+  })
+  expect(layout.docOverflow).toBeLessThanOrEqual(1)
+  expect(layout.bodyOverflow).toBeLessThanOrEqual(1)
+  expect(layout.menu.left).toBeGreaterThanOrEqual(0)
+  expect(layout.menu.right).toBeLessThanOrEqual(390)
+  expect(layout.menu.bottom).toBeLessThanOrEqual(845)
+  expect(layout.menu.bottom).toBeGreaterThanOrEqual(840)
+  expect(layout.menuOverflow).toBeLessThanOrEqual(1)
+  expect(layout.title).not.toBeNull()
+  expect(layout.title!.scrollWidth).toBeGreaterThan(layout.title!.clientWidth)
+  expect(layout.title!.right).toBeLessThanOrEqual(layout.menu.right)
+  expect(layout.buttons).toHaveLength(4)
+  for (const button of layout.buttons) {
+    expect(button.left).toBeGreaterThanOrEqual(layout.menu.left)
+    expect(button.right).toBeLessThanOrEqual(layout.menu.right + 1)
+    expect(button.top).toBeGreaterThanOrEqual(layout.menu.top)
+    expect(button.bottom).toBeLessThanOrEqual(layout.menu.bottom + 1)
+    expect(button.height).toBeGreaterThanOrEqual(44)
+  }
+
+  // Esc 关闭 → 菜单卸载，焦点回到菜单按钮。
+  await page.keyboard.press('Escape')
+  await expect(menu).toHaveCount(0)
+  await expect(page.locator('[data-slot="sheet-overlay"]')).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+
+  // 关闭按钮关闭 → 同样回焦菜单按钮。
+  await trigger.click()
+  menu = page.getByTestId('mobile-menu-sheet')
+  await expect(menu).toBeVisible()
+  await menu.getByRole('button', { name: '关闭菜单' }).click()
+  await expect(menu).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+
+  // 点击遮罩关闭 → 同样回焦菜单按钮。
+  await trigger.click()
+  menu = page.getByTestId('mobile-menu-sheet')
+  await expect(menu).toBeVisible()
+  await page.mouse.click(195, 80)
+  await expect(menu).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+  await expect(page.getByTestId('mobile-menu-unread-dot')).toHaveCount(0)
+
+  await context.close()
+})
+
+test('20. 390px 菜单退出登录：通知未读徽标 2；点退出先关菜单再退出，回到未登录态（登录 / 注册 可见）', async ({ browser }) => {
+  const { context, page } = await newMobileSession(browser)
+  const seen = currentReview({ seenAt: '2026-12-21T01:30:00.000Z' })
+  const api = await setupWeeklyApp(page, {
+    current: seen,
+    reviews: [seen, previousReview()],
+    notifications: [
+      notificationItem({ id: 'notif-a', title: '喝水提醒' }),
+      notificationItem({ id: 'notif-b', title: '开会提醒' }),
+    ],
+    notificationUnreadCount: 2,
+  })
+  await expect.poll(() => api.notificationsRequests).toBeGreaterThanOrEqual(1)
+  await expect(page.getByTestId('weekly-review-banner')).toHaveCount(0)
+
+  const trigger = page.getByTestId('mobile-menu-trigger')
+  await expect(trigger).toHaveAttribute('aria-label', '打开菜单，有未读内容')
+  await expect(page.getByTestId('mobile-menu-unread-dot')).toBeVisible()
+
+  const menu = await openMobileMenu(page)
+  // 0 < 未读数 ≤ 99：徽标显示真实数字；回顾已读所以没有「新」。
+  const badge = menu.getByTestId('mobile-menu-notifications-badge')
+  await expect(badge).toHaveText('2')
+  await expect(menu.getByTestId('mobile-menu-weekly-unread')).toHaveCount(0)
+  await expect(menu.getByTestId('mobile-menu-weekly')).toHaveAttribute('data-unread', 'false')
+  await expect(menu.getByTestId('mobile-menu-notifications')).toHaveAttribute('data-unread', 'true')
+
+  await menu.getByTestId('mobile-menu-logout').click()
+  await expect(menu).toHaveCount(0)
+
+  // 退出流程（含 push best-effort 退订）结束后回到未登录态：页头是「登录」，欢迎区出现「登录 / 注册」。
+  await expect(page.getByRole('button', { name: '登录 / 注册' })).toBeVisible({ timeout: 10_000 })
+  await expect(page.getByRole('button', { name: '登录或注册' })).toBeVisible()
+  await expect(page.getByTestId('mobile-menu-trigger')).toHaveCount(0)
+  await expect(page.getByTestId('mobile-menu-sheet')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '退出登录' })).toHaveCount(0)
+  await expect(page.getByTestId('weekly-review-banner')).toHaveCount(0)
+  expect(await page.evaluate((key) => localStorage.getItem(key), AUTH_KEY)).toBeNull()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1)
+
+  await context.close()
 })

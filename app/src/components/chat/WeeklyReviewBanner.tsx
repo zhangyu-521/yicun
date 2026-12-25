@@ -1,11 +1,10 @@
+import { ArrowRight } from 'lucide-react'
 import type { WeeklyReview } from '@/types'
 import {
   formatHours,
   formatMinutes,
   formatMoney,
-  formatWeekNumber,
   formatWeekRange,
-  formatWeekYear,
 } from '@/lib/weeklyReview'
 
 interface WeeklyReviewBannerProps {
@@ -17,13 +16,11 @@ interface WeeklyReviewBannerProps {
 /**
  * 顶部未读回顾卡片：`<header>` 之下、消息滚动区之外，打开 App 第一眼就能看到。
  *
- * 整张卡是单一 `<button>`（内部「翻开回顾 →」只是 span，绝不嵌套按钮）；
- * 视觉是一页从周记本上裁下来的纸：装订钉线、折角、宋体摘要、衬线数字与一枚叶绿主按钮。
+ * 整张卡是单一 `<button>`（内部圆形箭头只是 aria-hidden 的 span，绝不嵌套按钮）；
+ * 视觉是一页从周记本上裁下来的纸：装订钉线、折角、宋体摘要、衬线数字与一枚叶绿圆形箭头。
  */
 export function WeeklyReviewBanner({ review, onOpen }: WeeklyReviewBannerProps) {
   const weekRange = formatWeekRange(review.weekStart, review.weekEnd)
-  const weekNumber = formatWeekNumber(review.weekStart)
-  const weekYear = formatWeekYear(review.weekStart)
   const money = formatMoney(review.expense.total, review.expense.currency)
   const minutes = formatMinutes(review.exercise.minutes)
   const hours = review.sleep ? formatHours(review.sleep.averageHours) : null
@@ -43,17 +40,8 @@ export function WeeklyReviewBanner({ review, onOpen }: WeeklyReviewBannerProps) 
       >
         <span className="relative z-[1] flex min-w-0 flex-col gap-3 sm:gap-3.5">
           <span className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-            <span className="flex min-w-0 items-center gap-2">
-              <span className="weekly-eyebrow">Weekly Review</span>
-              <span aria-hidden="true" className="h-3 w-px bg-[var(--weekly-line-strong)]" />
-              <span className="font-display text-[13.5px] font-semibold leading-none tracking-[0.16em] text-[var(--leaf-700)]">
-                上周回顾
-              </span>
-              {weekNumber && (
-                <span className="hidden font-numeric text-[9px] tracking-[0.18em] text-[var(--ink-500)] sm:inline">
-                  {weekYear} · {weekNumber}
-                </span>
-              )}
+            <span className="font-display text-[14.5px] font-semibold leading-none tracking-[0.18em] text-[var(--leaf-700)]">
+              上周回顾
             </span>
             <span className="inline-flex shrink-0 items-center gap-1.5 font-numeric text-[11.5px] tracking-[0.1em] text-[var(--ink-600)]">
               <span
@@ -97,11 +85,13 @@ export function WeeklyReviewBanner({ review, onOpen }: WeeklyReviewBannerProps) 
               </span>
             </span>
 
-            <span className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 self-end rounded-full bg-[var(--leaf-700)] px-4 text-[12.5px] font-medium tracking-[0.05em] text-[var(--paper-50)] shadow-[0_12px_24px_-16px_oklch(30%_0.07_155/0.9)] transition-all duration-200 group-hover:bg-[var(--leaf-800)] sm:min-h-11 sm:self-auto sm:px-5 sm:text-[13px]">
-              翻开回顾
-              <span aria-hidden="true" className="weekly-cta-arrow inline-block text-[14px] leading-none transition-transform duration-200">
-                →
-              </span>
+            {/* 只看不读的圆形箭头：视觉上提示可翻开，整卡仍是唯一的可交互元素。 */}
+            <span
+              aria-hidden="true"
+              data-testid="weekly-review-cta"
+              className="inline-flex size-10 shrink-0 items-center justify-center self-end rounded-full bg-[var(--leaf-700)] text-[var(--paper-50)] shadow-[0_12px_24px_-16px_oklch(30%_0.07_155/0.9)] transition-all duration-200 group-hover:bg-[var(--leaf-800)] sm:size-11 sm:self-auto"
+            >
+              <ArrowRight className="weekly-cta-arrow size-[18px] transition-transform duration-200" strokeWidth={1.9} />
             </span>
           </span>
         </span>

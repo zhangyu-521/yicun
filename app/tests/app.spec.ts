@@ -1,5 +1,10 @@
 import { expect, test, type Page } from '@playwright/test'
 
+/** 与 Tailwind `sm` 断点一致：视口宽度 <640px 时页头只显示品牌 + 菜单按钮。 */
+function usesMobileHeader(page: Page): boolean {
+  return (page.viewportSize()?.width ?? 1280) < 640
+}
+
 function uniqueUsername() {
   return `e2e_${Date.now().toString(36)}${Math.floor(Math.random() * 1000)}`
 }
@@ -15,7 +20,9 @@ async function registerThroughUi(page: Page) {
   await dialog.getByPlaceholder('至少 8 位').fill('Test123456')
   await dialog.getByRole('button', { name: '注册并开始记录' }).click()
   await expect(dialog).toBeHidden({ timeout: 15_000 })
-  await expect(page.getByRole('button', { name: '退出' })).toBeVisible()
+  // 桌面（≥640px）页头显示「退出」；手机（<640px）页头只留品牌 + 菜单按钮（退出在菜单里）。
+  if (usesMobileHeader(page)) await expect(page.getByTestId('mobile-menu-trigger')).toBeVisible()
+  else await expect(page.getByRole('button', { name: '退出' })).toBeVisible()
 }
 
 async function send(page: Page, text: string) {

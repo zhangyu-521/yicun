@@ -4,7 +4,6 @@ import {
   ArrowLeft,
   BookOpenText,
   ChevronRight,
-  Feather,
   LoaderCircle,
   MoonStar,
   NotebookPen,
@@ -32,10 +31,7 @@ import {
   formatMoney,
   formatMoneyCompact,
   formatMonthDay,
-  formatWeekNumber,
   formatWeekRange,
-  formatWeekYear,
-  isoWeekInfo,
   sleepTrend,
   type WeeklyReviewTrend,
 } from '@/lib/weeklyReview'
@@ -56,8 +52,8 @@ const PRIMARY_BUTTON =
 /**
  * 独立回顾面板（右侧抽屉，与通知面板同一套 ui/sheet 模式）。
  *
- * 视觉：一页摊开的周记纸 —— 宋体日期与摘要、印章式周序号、双栏账页主统计、
- * 页边注式的睡眠 / 工作日志 / 其它、七日足迹小柱与往期目录。
+ * 视觉：一页摊开的周记纸 —— 宋体日期与摘要、双栏账页主统计、
+ * 睡眠 / 工作日志 / 其它数据行、七日足迹小柱与往期目录；只留数据名、数字与必要状态，不写解释小字。
  * 状态：加载骨架 / 错误 + 重试 / 空状态（仅当前回顾区；往期列表仍可查看）。
  */
 export function WeeklyReviewSheet({ open, onOpenChange, weekly, onRefresh, onRestoreFocus }: WeeklyReviewSheetProps) {
@@ -141,32 +137,27 @@ export function WeeklyReviewSheet({ open, onOpenChange, weekly, onRefresh, onRes
         showCloseButton={false}
         data-testid="weekly-review-sheet"
         onCloseAutoFocus={(event) => {
-          // Banner 打开后被卸载，默认的焦点还原会落空：统一还回页头「回顾」入口。
+          // Banner 打开后被卸载，默认的焦点还原会落空：统一还回页头入口
+          // （≥640px 桌面「回顾」按钮，<640px 移动端菜单按钮，由 ChatApp 按断点决定）。
           event.preventDefault()
           onRestoreFocus?.()
         }}
         className="weekly-sheet flex w-full max-w-full flex-col gap-0 overflow-hidden border-l border-[var(--weekly-line)] bg-[var(--weekly-paper)] p-0 shadow-[var(--shadow-lift)] sm:max-w-[500px]"
       >
         <header className="weekly-sheet-head relative z-10 shrink-0 border-b border-[var(--weekly-line-soft)] px-5 pb-3.5 pt-[calc(env(safe-area-inset-top,0px)+16px)] sm:px-7 sm:pb-4 sm:pt-[calc(env(safe-area-inset-top,0px)+20px)]">
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0 pt-0.5">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <span
-                  aria-hidden="true"
-                  className="grid size-8 shrink-0 place-items-center rounded-full border border-[var(--weekly-line)] bg-[var(--weekly-paper)] text-[var(--leaf-700)] shadow-[inset_0_0_0_3px_oklch(98.4%_0.008_125)]"
-                >
-                  <BookOpenText className="size-[15px]" />
-                </span>
-                <SheetTitle className="font-display text-[24px] font-semibold leading-none tracking-[0.1em] text-[var(--ink-900)]">
-                  回顾
-                </SheetTitle>
-                <span aria-hidden="true" className="mx-0.5 h-3 w-px bg-[var(--weekly-line-strong)]" />
-                <span className="weekly-eyebrow text-[8.5px] text-[var(--ink-500)]">Weekly Review</span>
-              </div>
-              <SheetDescription className="mt-2.5 text-[11.5px] leading-[1.8] tracking-[0.015em] text-[var(--ink-600)]">
-                每一周，都值得被轻轻翻过。
-              </SheetDescription>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <span
+                aria-hidden="true"
+                className="grid size-8 shrink-0 place-items-center rounded-full border border-[var(--weekly-line)] bg-[var(--weekly-paper)] text-[var(--leaf-700)] shadow-[inset_0_0_0_3px_oklch(98.4%_0.008_125)]"
+              >
+                <BookOpenText className="size-[15px]" />
+              </span>
+              <SheetTitle className="font-display text-[24px] font-semibold leading-none tracking-[0.1em] text-[var(--ink-900)]">
+                回顾
+              </SheetTitle>
             </div>
+            <SheetDescription className="sr-only">每周回顾</SheetDescription>
             <div className="flex shrink-0 items-center gap-0.5">
               <button
                 type="button"
@@ -194,7 +185,7 @@ export function WeeklyReviewSheet({ open, onOpenChange, weekly, onRefresh, onRes
 
         <div
           ref={scrollRef}
-          className="chat-scroll relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-4 pb-7 pt-4 sm:px-7 sm:pb-9 sm:pt-5"
+          className="chat-scroll relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-4 pb-[calc(env(safe-area-inset-bottom,0px)+24px)] pt-4 sm:px-7 sm:pb-9 sm:pt-5"
         >
           {markSeenError && current && !current.seenAt && (
             <div
@@ -203,7 +194,7 @@ export function WeeklyReviewSheet({ open, onOpenChange, weekly, onRefresh, onRes
               className="weekly-paper-85 mb-4 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-[12px] border border-[var(--weekly-line)] px-3 py-2 text-[11px] leading-[1.7] text-[var(--ink-600)]"
             >
               <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-                已读状态暂时没有同步成功，回顾内容不受影响。
+                已读状态未同步
               </span>
               <button
                 type="button"
@@ -231,12 +222,6 @@ export function WeeklyReviewSheet({ open, onOpenChange, weekly, onRefresh, onRes
             />
           )}
         </div>
-
-        <footer className="flex shrink-0 items-center justify-center gap-2 border-t border-[var(--weekly-line-soft)] px-5 pb-[calc(env(safe-area-inset-bottom,0px)+10px)] pt-2.5 text-[9.5px] tracking-[0.24em] text-[var(--ink-500)] sm:px-7">
-          <span aria-hidden="true" className="h-px w-5 bg-[var(--weekly-line)]" />
-          一周一周，轻轻记下
-          <span aria-hidden="true" className="h-px w-5 bg-[var(--weekly-line)]" />
-        </footer>
       </SheetContent>
     </Sheet>
   )
@@ -256,9 +241,6 @@ function ReviewDetail({
   onBack: () => void
 }) {
   const weekRange = formatWeekRange(review.weekStart, review.weekEnd)
-  const info = isoWeekInfo(review.weekStart)
-  const weekNumber = formatWeekNumber(review.weekStart)
-  const weekYear = formatWeekYear(review.weekStart)
   const expense = expenseTrend(review.expense)
   const exercise = exerciseTrend(review.exercise)
   const sleep = review.sleep ? sleepTrend(review.sleep) : null
@@ -292,37 +274,15 @@ function ReviewDetail({
         data-week={review.weekStart}
         className="flex min-w-0 flex-col"
       >
-        {/* 封面：周序号印章 + 日期 + 一句总结 */}
+        {/* 封面：日期 + 一句总结 */}
         <div className="relative min-w-0">
-          <div className="flex items-center justify-between gap-3">
-            <span className="weekly-eyebrow">
-              {isHistory ? 'Weekly Review · 往期' : 'Weekly Review · 上周'}
-            </span>
-            <span className="font-numeric text-[9.5px] tracking-[0.2em] text-[var(--ink-500)]">
-              {weekYear} · {weekNumber}
-            </span>
-          </div>
-          <div className="mt-3.5 flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-[10px] tracking-[0.22em] text-[var(--ink-500)]">
-                {isHistory ? '往期周记' : '上周'} · {weekYear} 年
-              </p>
-              <h3
-                id="weekly-cover-title"
-                data-testid="weekly-review-range"
-                className="font-display mt-1.5 break-words text-[29px] font-semibold leading-[1.15] tracking-[0.01em] text-[var(--ink-900)] [overflow-wrap:anywhere] sm:text-[34px]"
-              >
-                {weekRange}
-              </h3>
-            </div>
-            <span aria-hidden="true" className="weekly-seal-stamp mt-0.5 shrink-0">
-              <span className="text-[7px] uppercase tracking-[0.24em]">Week</span>
-              <span className="font-display text-[19px] font-semibold leading-none">
-                {info ? String(info.week).padStart(2, '0') : '—'}
-              </span>
-              <span className="text-[7px] tracking-[0.24em]">周记</span>
-            </span>
-          </div>
+          <h3
+            id="weekly-cover-title"
+            data-testid="weekly-review-range"
+            className="font-display break-words text-[29px] font-semibold leading-[1.15] tracking-[0.01em] text-[var(--ink-900)] [overflow-wrap:anywhere] sm:text-[34px]"
+          >
+            {weekRange}
+          </h3>
           <p
             data-testid="weekly-review-summary"
             className="weekly-summary font-display mt-4 break-words text-[19px] font-semibold leading-[1.78] tracking-[0.012em] text-[var(--ink-900)] [overflow-wrap:anywhere] sm:text-[21px]"
@@ -338,11 +298,7 @@ function ReviewDetail({
         {/* 固定展示：支出 / 锻炼 */}
         <div className="weekly-rise mt-5 grid min-w-0 grid-cols-2" style={{ animationDelay: '90ms' }} data-testid="weekly-review-main-stats">
           <div className="min-w-0 pr-3 sm:pr-6">
-            <p className="weekly-metric-label">
-              <span className="weekly-index">01</span>
-              <span>支出</span>
-              <span className="weekly-metric-en">Expense</span>
-            </p>
+            <p className="weekly-metric-label">支出</p>
             <p
               data-testid="weekly-review-expense"
               className="weekly-big-number font-display mt-2.5 text-[var(--ink-900)]"
@@ -355,11 +311,7 @@ function ReviewDetail({
             <TrendNote trend={expense} testId="weekly-trend-expense" className="mt-2" />
           </div>
           <div className="min-w-0 border-l border-[var(--weekly-line)] pl-4 sm:pl-6">
-            <p className="weekly-metric-label">
-              <span className="weekly-index">02</span>
-              <span>锻炼</span>
-              <span className="weekly-metric-en">Exercise</span>
-            </p>
+            <p className="weekly-metric-label">锻炼</p>
             <p
               data-testid="weekly-review-exercise"
               className="weekly-big-number font-display mt-2.5 text-[var(--ink-900)]"
@@ -380,33 +332,22 @@ function ReviewDetail({
         {/* 有数据才展示：睡眠 / 工作日志 / 其它 */}
         {hasMarginalia && (
           <section
-            aria-labelledby="weekly-marginalia-heading"
+            aria-label="睡眠、工作日志与其它"
             className="weekly-rise mt-7"
             style={{ animationDelay: '150ms' }}
           >
-            <div className="flex items-baseline justify-between gap-3">
-              <h3 id="weekly-marginalia-heading" className="font-display text-[14.5px] font-semibold tracking-[0.1em] text-[var(--ink-900)]">
-                还有这些
-              </h3>
-              <span className="weekly-eyebrow text-[8.5px] text-[var(--ink-500)]">In the Margins</span>
-            </div>
-            <ul className="mt-2.5 border-t border-[var(--weekly-line)]">
+            <ul className="border-t border-[var(--weekly-line)]">
               {review.sleep && (
                 <li className="weekly-marg-row" data-testid="weekly-review-sleep">
-                  <div className="flex min-w-0 items-start gap-2.5">
+                  <div className="flex min-w-0 items-center gap-2.5">
                     <span
                       aria-hidden="true"
-                    className="weekly-leaf-70 mt-0.5 grid size-8 shrink-0 place-items-center rounded-full text-[var(--leaf-700)]"
+                      className="weekly-leaf-70 grid size-8 shrink-0 place-items-center rounded-full text-[var(--leaf-700)]"
                     >
                       <MoonStar className="size-[15px]" />
                     </span>
-                    <span className="min-w-0">
-                      <span className="block font-display text-[14.5px] font-semibold leading-snug tracking-[0.02em] text-[var(--ink-900)]">
-                        睡眠
-                      </span>
-                      <span className="mt-0.5 block text-[8px] uppercase tracking-[0.26em] text-[var(--ink-500)]">
-                        Sleep
-                      </span>
+                    <span className="font-display text-[14.5px] font-semibold leading-snug tracking-[0.02em] text-[var(--ink-900)]">
+                      睡眠
                     </span>
                   </div>
                   <div className="min-w-0 shrink-0 text-right">
@@ -426,20 +367,15 @@ function ReviewDetail({
               )}
               {review.workLog && (
                 <li className="weekly-marg-row" data-testid="weekly-review-worklog">
-                  <div className="flex min-w-0 items-start gap-2.5">
+                  <div className="flex min-w-0 items-center gap-2.5">
                     <span
                       aria-hidden="true"
-                    className="weekly-leaf-70 mt-0.5 grid size-8 shrink-0 place-items-center rounded-full text-[var(--leaf-700)]"
+                      className="weekly-leaf-70 grid size-8 shrink-0 place-items-center rounded-full text-[var(--leaf-700)]"
                     >
                       <NotebookPen className="size-[15px]" />
                     </span>
-                    <span className="min-w-0">
-                      <span className="block font-display text-[14.5px] font-semibold leading-snug tracking-[0.02em] text-[var(--ink-900)]">
-                        工作日志
-                      </span>
-                      <span className="mt-0.5 block text-[8px] uppercase tracking-[0.26em] text-[var(--ink-500)]">
-                        Work Log
-                      </span>
+                    <span className="font-display text-[14.5px] font-semibold leading-snug tracking-[0.02em] text-[var(--ink-900)]">
+                      工作日志
                     </span>
                   </div>
                   <div className="min-w-0 shrink-0 text-right">
@@ -458,20 +394,15 @@ function ReviewDetail({
               )}
               {review.otherKinds.length > 0 && (
                 <li className="weekly-marg-row" data-testid="weekly-review-other">
-                  <div className="flex min-w-0 shrink-0 items-start gap-2.5">
+                  <div className="flex min-w-0 shrink-0 items-center gap-2.5">
                     <span
                       aria-hidden="true"
-                    className="weekly-leaf-70 mt-0.5 grid size-8 shrink-0 place-items-center rounded-full text-[var(--leaf-700)]"
+                      className="weekly-leaf-70 grid size-8 shrink-0 place-items-center rounded-full text-[var(--leaf-700)]"
                     >
                       <Shapes className="size-[15px]" />
                     </span>
-                    <span className="min-w-0">
-                      <span className="block font-display text-[14.5px] font-semibold leading-snug tracking-[0.02em] text-[var(--ink-900)]">
-                        其它
-                      </span>
-                      <span className="mt-0.5 block text-[8px] uppercase tracking-[0.26em] text-[var(--ink-500)]">
-                        Also Noted
-                      </span>
+                    <span className="font-display text-[14.5px] font-semibold leading-snug tracking-[0.02em] text-[var(--ink-900)]">
+                      其它
                     </span>
                   </div>
                   <div className="flex min-w-0 flex-1 flex-wrap justify-end gap-1.5">
@@ -499,19 +430,13 @@ function ReviewDetail({
           style={{ animationDelay: '210ms' }}
         >
           <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-            <div className="flex items-baseline gap-2.5">
-              <h3 id="weekly-footprint-heading" className="font-display text-[14.5px] font-semibold tracking-[0.1em] text-[var(--ink-900)]">
-                七日足迹
-              </h3>
-              <span className="weekly-eyebrow text-[8.5px] text-[var(--ink-500)]">Seven Days</span>
-            </div>
+            <h3 id="weekly-footprint-heading" className="font-display text-[14.5px] font-semibold tracking-[0.1em] text-[var(--ink-900)]">
+              七日足迹
+            </h3>
             <span data-testid="weekly-footprint-total" className="font-numeric text-[10.5px] tracking-[0.06em] text-[var(--ink-500)]">
               共 {totalRecords} 条记录
             </span>
           </div>
-          <p className="mt-1.5 text-[11px] leading-[1.75] text-[var(--ink-500)]">
-            从周一到周日，每天记下的条数；有支出的日子，脚下会标上金额。
-          </p>
           <ol key={review.weekStart} className="weekly-footprint mt-4" aria-label="七日足迹：周一至周日每日记录条数与支出">
             {review.daily.map((day, index) => {
               const hasExpense = /[1-9]/.test(day.expenseTotal)
@@ -615,12 +540,9 @@ function ArchiveSection({
       data-testid="weekly-review-archive"
     >
       <div className="flex items-baseline justify-between gap-3">
-        <div className="flex items-baseline gap-2.5">
-          <h3 id="weekly-archive-heading" className="font-display text-[14.5px] font-semibold tracking-[0.1em] text-[var(--ink-900)]">
-            往期回顾
-          </h3>
-          <span className="weekly-eyebrow text-[8.5px] text-[var(--ink-500)]">Earlier Weeks</span>
-        </div>
+        <h3 id="weekly-archive-heading" className="font-display text-[14.5px] font-semibold tracking-[0.1em] text-[var(--ink-900)]">
+          往期回顾
+        </h3>
         {historyRefreshing && (
           <LoaderCircle className="size-3.5 animate-spin text-[var(--ink-500)] motion-reduce:animate-none" aria-hidden="true" />
         )}
@@ -660,7 +582,6 @@ function ArchiveSection({
           {pastReviews.map((item) => {
             const active = activeWeekStart === item.weekStart
             const range = formatWeekRange(item.weekStart, item.weekEnd)
-            const weekNumber = formatWeekNumber(item.weekStart)
             return (
               <li key={item.weekStart}>
                 <button
@@ -683,9 +604,6 @@ function ArchiveSection({
                       <span className="font-display font-numeric text-[14.5px] font-semibold leading-none tracking-[0.01em] text-[var(--ink-900)]">
                         {range}
                       </span>
-                      <span className="font-numeric text-[8.5px] tracking-[0.18em] text-[var(--ink-500)]">
-                        {weekNumber}
-                      </span>
                       {active && (
                         <span className="rounded-full bg-[var(--leaf-700)] px-1.5 py-0.5 text-[8.5px] leading-none tracking-[0.04em] text-[var(--paper-50)]">
                           正在看
@@ -707,7 +625,7 @@ function ArchiveSection({
         </ol>
       ) : (
         <p className="mt-3 text-[11.5px] leading-6 text-[var(--ink-500)]">
-          更早的周记，会在这里慢慢叠起来。
+          暂无往期
         </p>
       )}
     </section>
@@ -787,9 +705,6 @@ function ReviewError({ error, busy, onRetry }: { error: string; busy: boolean; o
           : <RefreshCw className="size-3.5" aria-hidden="true" />}
         {busy ? '正在重试…' : '重试'}
       </button>
-      <p className="mt-4 text-[10.5px] leading-5 text-[var(--ink-500)]">
-        回顾读不出来时，聊天和记录都不受影响。
-      </p>
     </div>
   )
 }
@@ -798,16 +713,10 @@ function ReviewEmpty() {
   return (
     <div
       data-testid="weekly-review-empty"
-      className="weekly-rise weekly-paper-60 flex flex-col items-center rounded-[22px] border border-dashed border-[var(--weekly-line-strong)] px-5 py-10 text-center"
+      className="weekly-rise weekly-paper-60 flex items-center justify-center rounded-[22px] border border-dashed border-[var(--weekly-line-strong)] px-5 py-10 text-center"
     >
-      <span aria-hidden="true" className="weekly-empty-art">
-        <Feather className="size-5" />
-      </span>
-      <p className="font-display mt-4 text-[19px] font-semibold leading-snug text-[var(--ink-900)]">
-        这一页，先留白
-      </p>
-      <p className="mt-2 max-w-[17.5rem] text-[12.5px] leading-[1.95] text-[var(--ink-600)]">
-        上周还没有记录，本周记下的第一笔，下周会出现在这里。
+      <p className="font-display text-[15.5px] font-semibold leading-snug tracking-[0.04em] text-[var(--ink-600)]">
+        上周没有记录
       </p>
     </div>
   )

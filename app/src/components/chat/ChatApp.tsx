@@ -29,6 +29,7 @@ import { AuthDialog } from '@/components/AuthDialog'
 import { Composer } from '@/components/chat/Composer'
 import { MessageItem } from '@/components/chat/MessageItem'
 import { ThinkingIndicator } from '@/components/chat/ThinkingIndicator'
+import { MobileMenuSheet } from '@/components/chat/MobileMenuSheet'
 import { NotificationSheet } from '@/components/chat/NotificationSheet'
 import { WeeklyReviewBanner } from '@/components/chat/WeeklyReviewBanner'
 import { WeeklyReviewSheet } from '@/components/chat/WeeklyReviewSheet'
@@ -111,6 +112,7 @@ function ChatWorkspace({ session, pendingIntent, onConsumePending, onRequestAuth
   const [draft, setDraft] = useState('')
   const [sheetOpen, setSheetOpen] = useState(false)
   const [weeklyOpen, setWeeklyOpen] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
   const [loggingOut, setLoggingOut] = useState(false)
   const [reminderEditing, setReminderEditing] = useState<ReminderBlockModel | null>(null)
   const [undoRequest, setUndoRequest] = useState<UndoRequest | null>(null)
@@ -128,6 +130,10 @@ function ChatWorkspace({ session, pendingIntent, onConsumePending, onRequestAuth
   const preserveRef = useRef<{ prevHeight: number; prevTop: number } | null>(null)
   const undoResolveRef = useRef<((result: { ok: boolean; message?: string }) => void) | null>(null)
   const weeklyTriggerRef = useRef<HTMLButtonElement>(null)
+  const menuTriggerRef = useRef<HTMLButtonElement>(null)
+  // 菜单关闭后是否把焦点还给页头菜单按钮：Esc / 遮罩 / 关闭按钮为 true；
+  // 选择菜单项后焦点交给接下来打开的面板或新的未登录界面，置 false。
+  const menuRestoreFocusRef = useRef(true)
   // 本次打开回顾面板期间已经尝试过标记已读的周：失败后不因 refresh 自动反复 POST；再次打开时重试。
   const weeklySeenAttemptRef = useRef<string | null>(null)
   const weeklyCurrent = weekly.current
@@ -356,11 +362,38 @@ function ChatWorkspace({ session, pendingIntent, onConsumePending, onRequestAuth
   }
 
   function openWeekly() {
+    menuRestoreFocusRef.current = false
+    setMenuOpen(false)
     setSheetOpen(false)
     setWeeklyOpen(true)
     weeklySeenAttemptRef.current = null
     // 打开面板时同时刷新 current 与往期（跨周后上一周要立刻进入往期）。
     void weekly.refresh()
+  }
+
+  function openMenu() {
+    // 菜单、通知面板、回顾面板不同时打开：打开菜单前先收起其他面板。
+    menuRestoreFocusRef.current = true
+    setSheetOpen(false)
+    setWeeklyOpen(false)
+    setMenuOpen(true)
+  }
+
+  // 页头通知铃铛与移动端菜单共用：收起回顾/菜单，再打开通知面板并刷新通知与浏览器提醒状态。
+  function openNotifications() {
+    menuRestoreFocusRef.current = false
+    setMenuOpen(false)
+    setWeeklyOpen(false)
+    setSheetOpen(true)
+    void notifications.refresh()
+    void push.refresh()
+  }
+
+  function handleLogoutFromMenu() {
+    // 先关菜单再走现有退出流程；退出后工作区按 guest 重新挂载，菜单与登录态一并清空。
+    menuRestoreFocusRef.current = false
+    setMenuOpen(false)
+    void handleLogout()
   }
 
   // 用户显式刷新/重试：清掉本次打开的已读重试防抖，刷新成功后若当前回顾仍未读会重新尝试标记。
@@ -397,7 +430,9 @@ function ChatWorkspace({ session, pendingIntent, onConsumePending, onRequestAuth
       const data: unknown = event.data
       if (!isRecord(data) || typeof data.type !== 'string') return
       if (data.type === 'yicun:notification-click') {
-        // 通知面板与回顾面板互斥，避免两个 Sheet 同时打开。
+        // 通知面板与回顾面板、移动端菜单互斥，避免两个 Sheet 同时打开。
+        menuRestoreFocusRef.current = false
+        setMenuOpen(false)
         setWeeklyOpen(false)
         setSheetOpen(true)
         void refreshNotifications()
@@ -468,6 +503,7 @@ function ChatWorkspace({ session, pendingIntent, onConsumePending, onRequestAuth
   }
 
   const unreadCount = notifications.unreadCount
+  const hasMenuUnread = weekly.hasUnread || unreadCount > 0
   const hasMessages = chat.messages.length > 0
   const showEmpty = !chat.loading && !chat.loadError && timelineLength === 0
   const showInitialLoading = Boolean(token) && chat.loading && timelineLength === 0
@@ -489,70 +525,90 @@ function ChatWorkspace({ session, pendingIntent, onConsumePending, onRequestAuth
           <div className="flex min-w-0 shrink-0 items-center gap-0.5 sm:gap-1.5">
             {session ? (
               <>
+                {/* ≥640px：保留原有桌面快捷入口；<640px 整组隐藏，不可见也不可聚焦。 */}
+                <div className="hidden min-w-0 shrink-0 items-center gap-0.5 sm:flex sm:gap-1.5">
+                  <button
+                    ref={weeklyTriggerRef}
+                    type="button"
+                    data-testid="weekly-review-trigger"
+                    data-unread={weekly.hasUnread ? 'true' : 'false'}
+                    onClick={openWeekly}
+                    aria-label={weekly.hasUnread ? '回顾，有未读的上周回顾' : '回顾'}
+                    aria-haspopup="dialog"
+                    title="回顾"
+                    className="relative inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-full px-2.5 text-[13px] font-medium text-[var(--ink-600)] transition-colors hover:bg-[var(--nav-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] sm:px-3"
+                  >
+                    <NotebookTabs className="size-[18px]" aria-hidden="true" />
+                    <span className="hidden sm:inline">回顾</span>
+                    {weekly.hasUnread && (
+                      <span
+                        data-testid="weekly-review-unread-dot"
+                        aria-hidden="true"
+                        className="weekly-unread-dot absolute right-1 top-1.5 size-2 rounded-full"
+                      />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={openNotifications}
+                    aria-label={unreadCount > 0 ? `通知，${unreadCount} 条未读` : '通知，没有未读'}
+                    aria-haspopup="dialog"
+                    title="通知"
+                    className="relative grid size-11 shrink-0 place-items-center rounded-full text-[var(--ink-600)] transition-colors hover:bg-[var(--nav-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+                  >
+                    <Bell className="size-[19px]" aria-hidden="true" />
+                    {unreadCount > 0 && (
+                      <span
+                        key={unreadCount}
+                        aria-hidden="true"
+                        className="badge-pop absolute right-0 top-0.5 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-[var(--clay-600)] px-1 text-[10px] font-semibold leading-none text-[var(--paper-50)] shadow-[0_0_0_2px_var(--background)]"
+                      >
+                        {unreadCount > 99 ? '99+' : unreadCount}
+                      </span>
+                    )}
+                  </button>
+                  <span
+                    className="inline-flex min-h-11 min-w-0 max-w-[4.2rem] items-center gap-1 rounded-full px-1 text-[13px] text-[var(--ink-600)] sm:max-w-[12rem] sm:px-2"
+                    title={`当前账号：${session.user.displayName}（@${session.user.username}）`}
+                    aria-label={`当前账号：${session.user.displayName}（@${session.user.username}）`}
+                  >
+                    <UserRound className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span className="truncate font-medium text-[var(--ink-900)]">{session.user.displayName}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => { void handleLogout() }}
+                    disabled={loggingOut}
+                    aria-busy={loggingOut || undefined}
+                    aria-label="退出登录"
+                    title="退出登录"
+                    className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-full px-2 text-[13px] font-medium text-[var(--ink-600)] transition-colors hover:bg-[var(--nav-hover)] hover:text-[var(--danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:pointer-events-none disabled:opacity-50 sm:px-2.5"
+                  >
+                    <LogOut className="size-4" aria-hidden="true" />
+                    <span>退出</span>
+                  </button>
+                </div>
+                {/* <640px：页头唯一入口；有未读回顾或未读通知时带小圆点。 */}
                 <button
-                  ref={weeklyTriggerRef}
+                  ref={menuTriggerRef}
                   type="button"
-                  data-testid="weekly-review-trigger"
-                  data-unread={weekly.hasUnread ? 'true' : 'false'}
-                  onClick={openWeekly}
-                  aria-label={weekly.hasUnread ? '回顾，有未读的上周回顾' : '回顾'}
+                  data-testid="mobile-menu-trigger"
+                  data-unread={hasMenuUnread ? 'true' : 'false'}
+                  onClick={openMenu}
+                  aria-label={hasMenuUnread ? '打开菜单，有未读内容' : '打开菜单'}
                   aria-haspopup="dialog"
-                  title="回顾"
-                  className="relative inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-full px-2.5 text-[13px] font-medium text-[var(--ink-600)] transition-colors hover:bg-[var(--nav-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] sm:px-3"
+                  aria-expanded={menuOpen}
+                  title="菜单"
+                  className="relative grid size-11 shrink-0 place-items-center rounded-full text-[var(--ink-600)] transition-colors hover:bg-[var(--nav-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] sm:hidden"
                 >
-                  <NotebookTabs className="size-[18px]" aria-hidden="true" />
-                  <span className="hidden sm:inline">回顾</span>
-                  {weekly.hasUnread && (
+                  <UserRound className="size-[20px]" aria-hidden="true" />
+                  {hasMenuUnread && (
                     <span
-                      data-testid="weekly-review-unread-dot"
+                      data-testid="mobile-menu-unread-dot"
                       aria-hidden="true"
-                      className="weekly-unread-dot absolute right-1 top-1.5 size-2 rounded-full"
+                      className="weekly-unread-dot absolute right-1.5 top-1.5 size-2 rounded-full"
                     />
                   )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setWeeklyOpen(false)
-                    setSheetOpen(true)
-                    void notifications.refresh()
-                    void push.refresh()
-                  }}
-                  aria-label={unreadCount > 0 ? `通知，${unreadCount} 条未读` : '通知，没有未读'}
-                  aria-haspopup="dialog"
-                  title="通知"
-                  className="relative grid size-11 shrink-0 place-items-center rounded-full text-[var(--ink-600)] transition-colors hover:bg-[var(--nav-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
-                >
-                  <Bell className="size-[19px]" aria-hidden="true" />
-                  {unreadCount > 0 && (
-                    <span
-                      key={unreadCount}
-                      aria-hidden="true"
-                      className="badge-pop absolute right-0 top-0.5 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-[var(--clay-600)] px-1 text-[10px] font-semibold leading-none text-[var(--paper-50)] shadow-[0_0_0_2px_var(--background)]"
-                    >
-                      {unreadCount > 99 ? '99+' : unreadCount}
-                    </span>
-                  )}
-                </button>
-                <span
-                  className="inline-flex min-h-11 min-w-0 max-w-[4.2rem] items-center gap-1 rounded-full px-1 text-[13px] text-[var(--ink-600)] sm:max-w-[12rem] sm:px-2"
-                  title={`当前账号：${session.user.displayName}（@${session.user.username}）`}
-                  aria-label={`当前账号：${session.user.displayName}（@${session.user.username}）`}
-                >
-                  <UserRound className="size-3.5 shrink-0" aria-hidden="true" />
-                  <span className="truncate font-medium text-[var(--ink-900)]">{session.user.displayName}</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => { void handleLogout() }}
-                  disabled={loggingOut}
-                  aria-busy={loggingOut || undefined}
-                  aria-label="退出登录"
-                  title="退出登录"
-                  className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-full px-2 text-[13px] font-medium text-[var(--ink-600)] transition-colors hover:bg-[var(--nav-hover)] hover:text-[var(--danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:pointer-events-none disabled:opacity-50 sm:px-2.5"
-                >
-                  <LogOut className="size-4" aria-hidden="true" />
-                  <span>退出</span>
                 </button>
               </>
             ) : (
@@ -717,6 +773,20 @@ function ChatWorkspace({ session, pendingIntent, onConsumePending, onRequestAuth
 
       {session && (
         <>
+          <MobileMenuSheet
+            open={menuOpen}
+            onOpenChange={setMenuOpen}
+            user={session.user}
+            weeklyUnread={weekly.hasUnread}
+            notificationUnreadCount={unreadCount}
+            loggingOut={loggingOut}
+            onOpenWeekly={openWeekly}
+            onOpenNotifications={openNotifications}
+            onLogout={handleLogoutFromMenu}
+            onRestoreFocus={() => {
+              if (menuRestoreFocusRef.current) menuTriggerRef.current?.focus({ preventScroll: true })
+            }}
+          />
           <NotificationSheet
             open={sheetOpen}
             onOpenChange={setSheetOpen}
@@ -736,7 +806,14 @@ function ChatWorkspace({ session, pendingIntent, onConsumePending, onRequestAuth
             onOpenChange={handleWeeklyOpenChange}
             weekly={weekly}
             onRefresh={handleWeeklyRefresh}
-            onRestoreFocus={() => weeklyTriggerRef.current?.focus({ preventScroll: true })}
+            onRestoreFocus={() => {
+              // ≥640px 回焦桌面「回顾」入口；<640px 桌面入口隐藏，回焦页头唯一的菜单按钮。
+              const desktop = typeof window !== 'undefined'
+                && typeof window.matchMedia === 'function'
+                && window.matchMedia('(min-width: 640px)').matches
+              if (desktop) weeklyTriggerRef.current?.focus({ preventScroll: true })
+              else menuTriggerRef.current?.focus({ preventScroll: true })
+            }}
           />
         </>
       )}

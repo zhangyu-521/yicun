@@ -369,12 +369,29 @@ export async function setupPushApp(page: Page, options: SetupOptions = {}): Prom
   await page.addInitScript(installPushMocks, mockConfig)
 
   await page.goto('/')
-  await expect(page.getByRole('button', { name: '退出登录' })).toBeVisible()
+  // 桌面（≥640px）页头有退出按钮；手机（<640px）页头只留菜单按钮（退出在菜单里）。
+  if (usesMobileHeader(page)) await expect(page.getByTestId('mobile-menu-trigger')).toBeVisible()
+  else await expect(page.getByRole('button', { name: '退出登录' })).toBeVisible()
   return api
 }
 
+/** 与 Tailwind `sm` 断点一致：视口宽度 <640px 时页头只显示品牌 + 菜单按钮。 */
+function usesMobileHeader(page: Page): boolean {
+  return (page.viewportSize()?.width ?? 1280) < 640
+}
+
 export async function openSheet(page: Page) {
-  await page.getByRole('button', { name: /^通知/ }).click()
+  if (usesMobileHeader(page)) {
+    // 手机：页头没有通知铃铛，先开唯一的菜单按钮，再点「通知」。
+    await page.getByTestId('mobile-menu-trigger').click()
+    const menu = page.getByTestId('mobile-menu-sheet')
+    await expect(menu).toBeVisible()
+    await menu.getByTestId('mobile-menu-notifications').click()
+    // 菜单动作先关菜单：等它卸载后整页只剩通知这一个 dialog。
+    await expect(menu).toHaveCount(0)
+  } else {
+    await page.getByRole('button', { name: /^通知/ }).click()
+  }
   const sheet = page.locator('[role="dialog"]')
   await expect(sheet).toBeVisible()
   return sheet
