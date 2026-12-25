@@ -42,6 +42,8 @@ function RecordCardView({ data, ctx }: { data: RecordCardModel; ctx: BlockContex
   const metrics = data.metrics ?? []
   const tags = data.tags ?? []
   const tasks = data.tasks ?? []
+  // 感想正文：仅当后端给出非空 content 时展示（纯文本，换行安全）；无 content 的既有卡片不受影响。
+  const content = data.content?.trim() ?? ''
   const wasEdited = data.version > 1 || Boolean(data.updatedAt && data.createdAt && data.updatedAt !== data.createdAt)
 
   async function handleVoid() {
@@ -113,6 +115,23 @@ function RecordCardView({ data, ctx }: { data: RecordCardModel; ctx: BlockContex
       >
         {data.title}
       </h3>
+
+      {content && (
+        <section
+          aria-label="感想正文"
+          data-testid="reflection-content"
+          className={cn('reflection-note mt-3 px-4 py-3.5 sm:px-5', voided && 'reflection-note-voided')}
+        >
+          <p
+            className={cn(
+              'whitespace-pre-wrap break-words font-display text-[15.5px] leading-[1.95] tracking-[0.01em] [overflow-wrap:anywhere]',
+              voided ? 'text-[var(--ink-600)]' : 'text-[var(--ink-900)]',
+            )}
+          >
+            {content}
+          </p>
+        </section>
+      )}
 
       {tasks.length > 0 && (
         <section

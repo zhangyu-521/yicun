@@ -143,6 +143,26 @@ BUILTIN_KIND_SEEDS: tuple[dict[str, Any], ...] = (
             "unitConversions": {},
         },
     },
+    {
+        "code": "reflection",
+        "name": "感想",
+        "schema_config": {
+            # No primary value and no numeric metrics: a reflection is free text.
+            "metrics": [],
+            "fields": [
+                {"key": "content", "type": "text", "label": "正文", "required": True},
+            ],
+            "categories": [],
+        },
+        "stats_config": {
+            "defaultMetric": "primary",
+            "defaultAggregation": "count",
+            "defaultRange": "this_month",
+            "supportedAggregations": ["count"],
+            "defaultChart": "bar",
+            "unitConversions": {},
+        },
+    },
 )
 
 

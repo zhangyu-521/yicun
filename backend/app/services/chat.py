@@ -32,6 +32,7 @@ from app.models.base import new_uuid
 from app.models.chat import AssistantBlock, ChatMessage
 from app.models.notifications import Notification, PendingAction, ToolExecution
 from app.models.records import Record
+from app.schemas.records import RecordCreate
 from app.services import blocks as blocks_service
 from app.services import kinds as kinds_service
 from app.services import notifications as notifications_service
@@ -78,6 +79,16 @@ NOT_APPLIED_TEXT = "我还没有实际执行这项修改。请再试一次，或
 NOT_RECORDED_TEXT = "这条消息没有新增记录。如果你只是想问候或表达感谢，我收到了；需要记录已经发生的事实时，直接告诉我具体情况即可。"
 DUPLICATE_RECORD_TEXT = "这条记录之前已经保存过了，没有重复新增。"
 SLEEP_CLARIFY_TEXT = "现在是凌晨，说“昨晚”可能指刚过去的深夜，也可能指前一夜。先确认一下：你指的是哪一晚的睡眠？确认后我再帮你记。"
+
+# Chat box modes.  "chat" is the existing AI/tool flow and stays the default;
+# "reflection" is a deterministic save that must never call a provider.
+CHAT_MODE = "chat"
+REFLECTION_MODE = "reflection"
+CHAT_MODES = frozenset({CHAT_MODE, REFLECTION_MODE})
+REFLECTION_KIND = "reflection"
+REFLECTION_CONFIRM_TEXT = "记下了。"
+REFLECTION_TITLE_MAX_LENGTH = 200
+REFLECTION_TITLE_ELLIPSIS = "…"
 
 _QUERY_INTENT = re.compile(
     r"(哪些|什么|多少|多久|几次|几天|统计|查询|查一下|看看|列表|明细|有没有|是否|吗|[？?])"
@@ -463,6 +474,36 @@ def _validate_send_inputs(content: Any, client_message_id: Any) -> tuple[str, st
             {"clientMessageId": "不能超过 64 个字符"},
         )
     return text, client_id
+
+
+def _validate_mode(mode: Any) -> str:
+    """Accept only the two documented modes; default is handled by callers."""
+    if not isinstance(mode, str) or mode not in CHAT_MODES:
+        raise APIError(
+            400,
+            "VALIDATION_ERROR",
+            "模式只能是 chat 或 reflection",
+            {"mode": "必须是 chat 或 reflection"},
+        )
+    return mode
+
+
+def reflection_title(content: str) -> str:
+    """Deterministically derive a reflection title from its prose (never an LLM).
+
+    Rule: the first non-empty line, stripped; if longer than 200 characters it
+    is cut to 199 characters plus "…" so the result is always 1..200 chars.
+    """
+    if not isinstance(content, str):
+        return ""
+    line = next((part.strip() for part in content.splitlines() if part.strip()), "")
+    if not line:
+        line = content.strip()
+    if len(line) <= REFLECTION_TITLE_MAX_LENGTH:
+        return line
+    return (
+        line[: REFLECTION_TITLE_MAX_LENGTH - 1].rstrip() + REFLECTION_TITLE_ELLIPSIS
+    )
 
 
 def _block_to_wire(block: AssistantBlock, props: Mapping[str, Any]) -> dict[str, Any]:
@@ -1336,6 +1377,177 @@ def _find_assistant_reply(
     )
 
 
+def _find_reflection_record(
+    db: Session, user_id: str, user_message_id: str
+) -> Record | None:
+    """Return the single reflection record owned by this user message, if any.
+
+    The record is the durable proof that a user message was sent in reflection
+    mode: it survives a lost/omitted ``mode`` on retry and makes "one user
+    message -> at most one reflection" independent of the in-process claim.
+    Voided rows still count so a retry never creates a second reflection.
+    """
+    return db.scalar(
+        select(Record)
+        .where(
+            Record.user_id == user_id,
+            Record.kind == REFLECTION_KIND,
+            Record.source_message_id == user_message_id,
+        )
+        .order_by(Record.created_at.asc(), Record.id.asc())
+        .limit(1)
+    )
+
+
+def _ensure_reflection_record(
+    db: Session, *, user_message: ChatMessage, stamp: datetime
+) -> Record:
+    """Return the existing reflection for this message or create exactly one.
+
+    The record is committed on its own (like a successful chat tool write) so
+    that a crash during the later assistant/card finalization can be healed by
+    a retry instead of losing or duplicating the user's reflection.  The
+    deterministic title and ``data.content`` are derived from the trimmed user
+    text only; no model, summary or extra data key is involved.
+    """
+    existing = _find_reflection_record(db, user_message.user_id, user_message.id)
+    if existing is not None:
+        return existing
+    user_id = user_message.user_id
+    text = user_message.content.strip()
+    tz_name = get_user_timezone(db, user_id)
+    # The payload is already fully constrained here: fixed kind, a non-empty
+    # title derived deterministically from non-empty text (<=200 chars), a real
+    # local date, and exactly one string value of <=4000 chars.  Constructing
+    # it directly keeps the contract "any text up to 4000 chars" true even for
+    # control-character-heavy prose whose JSON escaping would exceed the
+    # generic 16KB ``data`` cap; ``create_record`` still validates the kind's
+    # declared ``content`` field and owns the transaction.
+    payload = RecordCreate.model_construct(
+        kind=REFLECTION_KIND,
+        title=reflection_title(text),
+        # Reflection's occurred_at is "now" and its occurred_on is the user's
+        # local calendar date for that same instant.
+        occurred_on=local_date(stamp, tz_name),
+        local_time=None,
+        category=None,
+        primary_value=None,
+        primary_unit=None,
+        data={"content": text},
+        metrics=[],
+    )
+    return records_service.create_record(
+        db,
+        user_id,
+        payload,
+        source_message_id=user_message.id,
+        reference_time=stamp,
+        commit=True,
+    )
+
+
+def _complete_reflection(
+    db: Session,
+    *,
+    user_message: ChatMessage,
+    assistant_message: ChatMessage,
+    stamp: datetime,
+    on_progress: ProgressCallback | None = None,
+) -> dict[str, Any]:
+    """Deterministically save a reflection and finish its assistant message.
+
+    Never resolves or calls a provider.  The record/card are canonical rows
+    built through the regular records + blocks services, and the final
+    assistant update (text + ``record_card`` block + trace + completed) is
+    committed atomically by ``_finalize_assistant``.
+    """
+    started = time.perf_counter()
+    recorder = _TraceRecorder(on_progress)
+    recorder.begin("message", "读取消息")
+    recorder.finish("message")
+    recorder.begin("save_reflection", "保存感想")
+    try:
+        record = _ensure_reflection_record(
+            db, user_message=user_message, stamp=stamp
+        )
+        block = blocks_service.build_record_card_block(
+            db, record, user_id=user_message.user_id
+        )
+        recorder.finish("save_reflection", "done")
+        _finalize_assistant(
+            db,
+            assistant=assistant_message,
+            content=REFLECTION_CONFIRM_TEXT,
+            status="completed",
+            blocks=[block],
+            trace=recorder.final(),
+            stamp=stamp,
+        )
+    except APIError:
+        # A committed reflection record stays durable; only this attempt's
+        # uncommitted work is rolled back so a retry can finish the assistant.
+        db.rollback()
+        raise
+    except Exception as exc:
+        db.rollback()
+        logger.warning(
+            "chat reflection persistence failed assistant_id=%s user_id=%s error_class=%s",
+            assistant_message.id,
+            user_message.user_id,
+            type(exc).__name__,
+        )
+        raise APIError(
+            500, "CHAT_PERSISTENCE_FAILED", PERSISTENCE_ERROR_TEXT
+        ) from None
+    logger.info(
+        "chat reflection assistant_id=%s user_id=%s status=completed total_ms=%.1f",
+        assistant_message.id,
+        user_message.user_id,
+        (time.perf_counter() - started) * 1000.0,
+    )
+    return _exchange_payload(db, user_message, assistant_message, now=stamp)
+
+
+def _resume_reflection(
+    db: Session,
+    *,
+    user_message: ChatMessage,
+    assistant_message: ChatMessage,
+    stamp: datetime,
+    on_progress: ProgressCallback | None,
+) -> dict[str, Any]:
+    """Claim one pending/healable reflection reply and finish it exactly once."""
+    assistant_id = assistant_message.id
+    if not _claim_pending(assistant_id):
+        raise APIError(409, "CHAT_MESSAGE_IN_PROGRESS", IN_PROGRESS_TEXT)
+    try:
+        # End the read transaction and re-read under the claim so a reply
+        # completed by another request is replayed, not overwritten.
+        try:
+            db.commit()
+            db.refresh(assistant_message)
+        except Exception:
+            db.rollback()
+            raise APIError(
+                500, "CHAT_PERSISTENCE_FAILED", PERSISTENCE_ERROR_TEXT
+            ) from None
+        if assistant_message.status == "completed":
+            return _exchange_payload(db, user_message, assistant_message, now=stamp)
+        if assistant_message.status == "failed" and not _failed_reply_can_retry(
+            db, assistant_message
+        ):
+            return _exchange_payload(db, user_message, assistant_message, now=stamp)
+        return _complete_reflection(
+            db,
+            user_message=user_message,
+            assistant_message=assistant_message,
+            stamp=stamp,
+            on_progress=on_progress,
+        )
+    finally:
+        _release_pending(assistant_id)
+
+
 def _process_pending_reply(
     db: Session,
     *,
@@ -1498,9 +1710,44 @@ def _resume_reply(
     stamp: datetime,
     on_progress: ProgressCallback | None,
     deadline_seconds: float | None,
+    mode: str = CHAT_MODE,
 ) -> dict[str, Any]:
-    """Replay a terminal reply or claim and (re)generate a pending/failed one."""
+    """Replay a terminal reply or claim and (re)generate a pending/failed one.
+
+    Reflection exchanges are resolved deterministically and never consult a
+    provider.  The durable reflection record (or an explicit ``mode`` on a
+    still-open assistant row) selects that path even when a retry no longer
+    carries the original mode.
+    """
     if assistant_message.status not in {"pending", "failed"}:
+        return _exchange_payload(db, user_message, assistant_message, now=stamp)
+    reflection_record = _find_reflection_record(
+        db, user_message.user_id, user_message.id
+    )
+    if reflection_record is not None:
+        # One user message maps to at most one reflection: a retry/repair
+        # finishes the still-open exchange from the existing record instead of
+        # creating another one or falling back to the provider.
+        return _resume_reflection(
+            db,
+            user_message=user_message,
+            assistant_message=assistant_message,
+            stamp=stamp,
+            on_progress=on_progress,
+        )
+    if mode == REFLECTION_MODE:
+        if assistant_message.status == "pending" or _failed_reply_can_retry(
+            db, assistant_message
+        ):
+            return _resume_reflection(
+                db,
+                user_message=user_message,
+                assistant_message=assistant_message,
+                stamp=stamp,
+                on_progress=on_progress,
+            )
+        # A failed *chat* reply that already persisted real work is terminal;
+        # never overwrite it with a reflection.
         return _exchange_payload(db, user_message, assistant_message, now=stamp)
     if assistant_message.status == "failed" and not _failed_reply_can_retry(
         db, assistant_message
@@ -1556,6 +1803,7 @@ def send_chat_message(
     now: datetime | None = None,
     on_progress: ProgressCallback | None = None,
     deadline_seconds: float | None = None,
+    mode: str = CHAT_MODE,
 ) -> dict[str, Any]:
     """Persist the user message, run the assistant and return the exchange.
 
@@ -1566,8 +1814,14 @@ def send_chat_message(
     completed replies and failures that already wrote data are returned as
     stored. A second concurrent request for the same pending reply raises
     ``409 CHAT_MESSAGE_IN_PROGRESS``.
+
+    ``mode="reflection"`` saves the trimmed message as one ``reflection``
+    record and finishes a deterministic confirmation + ``record_card`` reply
+    without ever calling a provider.  Any other mode value is rejected with
+    ``400 VALIDATION_ERROR``; omitted ``mode`` keeps the existing chat flow.
     """
     text, client_id = _validate_send_inputs(content, client_message_id)
+    mode = _validate_mode(mode)
     stamp = _normalize_now(now)
     # Keep the reply strictly after its user message so (created_at, id) history
     # ordering is deterministic even when the id is random.
@@ -1604,6 +1858,7 @@ def send_chat_message(
             stamp=stamp,
             on_progress=on_progress,
             deadline_seconds=deadline_seconds,
+            mode=mode,
         )
 
     user_message = ChatMessage(
@@ -1653,6 +1908,7 @@ def send_chat_message(
             stamp=stamp,
             on_progress=on_progress,
             deadline_seconds=deadline_seconds,
+            mode=mode,
         )
     except Exception:
         db.rollback()
@@ -1666,10 +1922,13 @@ def send_chat_message(
         stamp=stamp,
         on_progress=on_progress,
         deadline_seconds=deadline_seconds,
+        mode=mode,
     )
 
 
 __all__ = [
+    "CHAT_MODE",
+    "CHAT_MODES",
     "CHAT_DEADLINE_ENV",
     "DEFAULT_CHAT_DEADLINE_SECONDS",
     "DUPLICATE_RECORD_TEXT",
@@ -1682,9 +1941,14 @@ __all__ = [
     "PROVIDER_RETRY_BACKOFF_SECONDS",
     "PROVIDER_RETRY_LIMIT",
     "RECENT_RECORD_SUMMARY_LIMIT",
+    "REFLECTION_CONFIRM_TEXT",
+    "REFLECTION_KIND",
+    "REFLECTION_MODE",
+    "REFLECTION_TITLE_MAX_LENGTH",
     "SLEEP_CLARIFY_TEXT",
     "SYSTEM_PROMPT",
     "get_provider",
     "list_chat_messages",
+    "reflection_title",
     "send_chat_message",
 ]

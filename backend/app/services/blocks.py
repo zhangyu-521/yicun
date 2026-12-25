@@ -24,6 +24,7 @@ from app.schemas.blocks import (
     MAX_BLOCKS_PER_REPLY,
     MAX_BLOCK_PROPS_BYTES,
     MONTH_PATTERN,
+    RECORD_CARD_CONTENT_MAX_LENGTH,
     CalendarProps,
     ChartProps,
     ConfirmProps,
@@ -132,6 +133,23 @@ def record_card_tasks(record: Record) -> list[str]:
     return tasks
 
 
+def record_card_content(record: Record) -> str:
+    """Return read-only reflection prose derived only from ``data["content"]``.
+
+    Only ``kind == "reflection"`` records expose prose.  The value is stripped,
+    capped at 2000 characters for the card, and every other ``data`` key (or a
+    non-string/non-reflection ``content``) is ignored so arbitrary record data
+    can never leak into the card.
+    """
+    if record.kind != "reflection":
+        return ""
+    data = record.data if isinstance(record.data, dict) else {}
+    raw = data.get("content")
+    if not isinstance(raw, str):
+        return ""
+    return raw.strip()[:RECORD_CARD_CONTENT_MAX_LENGTH].strip()
+
+
 def record_card_props(
     record: Record,
     *,
@@ -189,6 +207,7 @@ def record_card_props(
         "primary": primary,
         "metrics": metric_props,
         "tasks": record_card_tasks(record),
+        "content": record_card_content(record),
         "status": record.status,
         "version": record.version,
         "updatedAt": format_utc(record.updated_at),

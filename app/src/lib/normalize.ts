@@ -2,6 +2,7 @@ import type {
   AssistantMessage,
   ChatMessage,
   ChatPageData,
+  ChatMode,
   NotificationFeed,
   NotificationView,
   ProgressStatus,
@@ -49,6 +50,7 @@ function stringList(value: unknown): string[] {
 
 export const RECORD_TASKS_MAX_ITEMS = 20
 export const RECORD_TASK_MAX_LENGTH = 200
+export const RECORD_CONTENT_MAX_LENGTH = 2000
 
 /**
  * work_log 等记录的只读事项：只接受 data.tasks 里的字符串项。
@@ -70,6 +72,22 @@ export function normalizeRecordTasks(raw: unknown): string[] {
     if (tasks.length >= RECORD_TASKS_MAX_ITEMS) break
   }
   return tasks
+}
+
+/**
+ * record_card 的可选正文（仅由后端从 reflection 记录的 data.content 派生）：
+ * 只接受字符串，纯文本展示；非字符串忽略为空，超长时保留前 2000 字符并加省略号。
+ */
+export function normalizeRecordContent(raw: unknown): string {
+  if (typeof raw !== 'string') return ''
+  const chars = Array.from(raw)
+  if (chars.length <= RECORD_CONTENT_MAX_LENGTH) return raw
+  return `${chars.slice(0, RECORD_CONTENT_MAX_LENGTH - 1).join('')}…`
+}
+
+/** 只认后端约定的两种模式；其它值视为未提供。 */
+export function normalizeChatMode(raw: unknown): ChatMode | undefined {
+  return raw === 'chat' || raw === 'reflection' ? raw : undefined
 }
 
 export function malformed(message = '服务器返回的内容格式异常，请稍后重试。'): Error & { code?: string } {
@@ -97,12 +115,14 @@ export function normalizeUserMessage(raw: unknown, now = new Date().toISOString(
   if (!isRecord(raw) || raw.role !== 'user') return null
   const id = text(raw.id)
   if (!id) return null
+  const mode = normalizeChatMode(raw.mode)
   return {
     id,
     role: 'user',
     content: text(raw.content) || text(raw.text),
     createdAt: text(raw.createdAt) || now,
     clientMessageId: optionalText(raw.clientMessageId),
+    ...(mode ? { mode } : {}),
   }
 }
 
@@ -268,6 +288,8 @@ export function cardFromRecord(record: RecordFull, previous?: RecordCardProps): 
       ? previousActions
       : ACTION_FALLBACKS
   const tasks = normalizeRecordTasks(record.data.tasks)
+  // 仅 reflection 记录允许把 data.content 作为只读正文带到卡片上，不暴露其它 data。
+  const content = record.kind === 'reflection' ? normalizeRecordContent(record.data.content) : ''
   const metrics = record.metrics.map((metric) => ({
     key: metric.key,
     ...(metric.label ? { label: metric.label } : {}),
@@ -292,5 +314,6 @@ export function cardFromRecord(record: RecordFull, previous?: RecordCardProps): 
     ...(record.createdAt ? { createdAt: record.createdAt } : {}),
     ...(previous?.kindLabel ? { kindLabel: previous.kindLabel } : {}),
     ...(tasks.length > 0 ? { tasks } : {}),
+    ...(content ? { content } : {}),
   }
 }

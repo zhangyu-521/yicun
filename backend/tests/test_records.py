@@ -32,14 +32,22 @@ def test_builtin_kinds_are_idempotent_configuration_rows(database) -> None:
     _engine, factory = database
     with factory() as db:
         first = kinds_service.seed_builtin_kinds(db)
-        assert [k.code for k in first] == ["exercise", "expense", "sleep"]
+        assert [k.code for k in first] == ["exercise", "expense", "sleep", "reflection"]
         assert all(k.is_builtin and k.version == 1 for k in first)
         first[0].name = "锻炼"
         db.commit()
         second = kinds_service.seed_builtin_kinds(db)
-        assert [k.code for k in second] == ["exercise", "expense", "sleep"]
+        assert [k.code for k in second] == ["exercise", "expense", "sleep", "reflection"]
         assert kinds_service.get_kind(db, "exercise").name == "锻炼"
-        assert db.scalar(select(func.count()).select_from(RecordKind)) == 3
+        reflection = kinds_service.get_kind(db, "reflection")
+        assert reflection is not None and reflection.name == "感想"
+        assert "primary" not in reflection.schema_config
+        assert reflection.schema_config["fields"] == [
+            {"key": "content", "type": "text", "label": "正文", "required": True}
+        ]
+        assert reflection.stats_config["defaultAggregation"] == "count"
+        assert reflection.stats_config["supportedAggregations"] == ["count"]
+        assert db.scalar(select(func.count()).select_from(RecordKind)) == 4
         assert kinds_service.get_kind(db, "reading") is None
         assert kinds_service.list_compact_kinds(db)[0]["defaultStats"]["defaultMetric"] == "primary"
 
@@ -628,6 +636,12 @@ def test_list_pagination_kinds_and_filters(database, client: TestClient) -> None
         kinds_resp = client.get("/api/v1/record-kinds", headers=auth_headers())
         assert kinds_resp.status_code == 200
         kinds_body = kinds_resp.json()["data"]["kinds"]
-        assert [k["code"] for k in kinds_body] == ["exercise", "expense", "sleep"]
+        assert [k["code"] for k in kinds_body] == [
+            "exercise",
+            "expense",
+            "reflection",
+            "sleep",
+        ]
         assert kinds_body[0]["name"] == "运动"
+        assert "reflection" in {k["code"] for k in kinds_body}
         assert kinds_body[0]["statsConfig"]["unitConversions"]["hour"]["factor"] == 60

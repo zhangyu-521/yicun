@@ -30,6 +30,7 @@ import {
 } from '@/lib/blocks'
 import { formatDateTime } from '@/lib/format'
 import type {
+  ChatMode,
   ChatMessage,
   ConfirmProps,
   FieldErrors,
@@ -104,6 +105,7 @@ function sanitizeRecordCard(raw: unknown): RecordCardProps | null {
     ...(d.updatedAt ? { updatedAt: d.updatedAt } : {}),
     ...(d.createdAt ? { createdAt: d.createdAt } : {}),
     ...(d.kindName || d.kindLabel ? { kindLabel: d.kindName || d.kindLabel } : {}),
+    ...(d.content ? { content: d.content } : {}),
   }
 }
 
@@ -222,6 +224,8 @@ export function useChat(token: string | null) {
   const [loadingEarlier, setLoadingEarlier] = useState(false)
   const [earlierError, setEarlierError] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
+  // 在途请求使用的模式：发送期间用户仍可切换下一条的模式，但状态文案要对应正在进行的这条。
+  const [sendingMode, setSendingMode] = useState<ChatMode>('chat')
   const [progress, setProgress] = useState<ProgressStep[]>([])
   const [actingCount, setActingCount] = useState(0)
   const [online, setOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine !== false))
@@ -316,13 +320,14 @@ export function useChat(token: string | null) {
   // 发送 / 失败重试
   // -------------------------------------------------------------------------
 
-  async function performSend(content: string, clientMessageId: string) {
+  async function performSend(content: string, clientMessageId: string, mode: ChatMode) {
     if (!token) return
     sendingRef.current = true
     setSending(true)
+    setSendingMode(mode)
     setProgress([])
     try {
-      const result = await sendMessageStreamRequest(token, { content, clientMessageId }, {
+      const result = await sendMessageStreamRequest(token, { content, clientMessageId, mode }, {
         onProgress: (step) => {
           setProgress((prev) => {
             const next = prev.filter((item) => item.key !== step.key)
@@ -335,9 +340,15 @@ export function useChat(token: string | null) {
         const next = [...prev]
         const index = next.findIndex((item) => item.role === 'user' && (item.clientMessageId === clientMessageId || item.id === `local-${clientMessageId}`))
         const confirmed: UserMessage = result.userMessage
-          ? { ...result.userMessage, delivery: 'sent', clientMessageId: result.userMessage.clientMessageId || clientMessageId }
-          : { id: `local-${clientMessageId}`, role: 'user', content, clientMessageId, createdAt: new Date().toISOString(), delivery: 'sent' }
-        const finalUser: UserMessage = { ...confirmed, content: confirmed.content || content, delivery: 'sent', error: undefined }
+          ? {
+              ...result.userMessage,
+              delivery: 'sent',
+              clientMessageId: result.userMessage.clientMessageId || clientMessageId,
+              // 后端回传 mode 时以它为准；未回传时保留本次请求使用的模式。
+              mode: result.userMessage.mode ?? mode,
+            }
+          : { id: `local-${clientMessageId}`, role: 'user', content, clientMessageId, mode, createdAt: new Date().toISOString(), delivery: 'sent' }
+        const finalUser: UserMessage = { ...confirmed, content: confirmed.content || content, mode: confirmed.mode ?? mode, delivery: 'sent', error: undefined }
         if (index >= 0) next[index] = finalUser
         else next.push(finalUser)
         if (!next.some((item) => item.id === result.assistantMessage.id)) next.push(result.assistantMessage)
@@ -358,7 +369,7 @@ export function useChat(token: string | null) {
   }
 
   /** 新发送：立刻乐观显示用户气泡，失败保留并允许以同一 clientMessageId 重试。 */
-  function send(raw: string): boolean {
+  function send(raw: string, mode: ChatMode = 'chat'): boolean {
     const content = raw.trim()
     if (!content || !token || sendingRef.current) return false
     const clientMessageId = createId()
@@ -367,11 +378,12 @@ export function useChat(token: string | null) {
       role: 'user',
       content,
       clientMessageId,
+      mode,
       createdAt: new Date().toISOString(),
       delivery: 'sending',
     }
     setMessages((prev) => [...prev, optimistic])
-    void performSend(content, clientMessageId)
+    void performSend(content, clientMessageId, mode)
     return true
   }
 
@@ -385,7 +397,8 @@ export function useChat(token: string | null) {
         ? { ...item, delivery: 'sending', error: undefined }
         : item
     )))
-    void performSend(target.content, target.clientMessageId)
+    // 重试必须沿用这条消息自己的模式（即使当前输入框已切到别的模式）。
+    void performSend(target.content, target.clientMessageId, target.mode ?? 'chat')
   }
 
   // -------------------------------------------------------------------------
@@ -804,7 +817,12 @@ export function useChat(token: string | null) {
           const refreshed = prev.map((item) => {
             if (item.role === 'user' && (item.delivery === 'sending' || item.delivery === 'failed')) return item
             const fresh = latest.find((entry) => entry.id === item.id)
-            return fresh ?? item
+            if (!fresh) return item
+            // 后端未回传 mode 时，保留本地已记录的发送模式。
+            if (fresh.role === 'user' && item.role === 'user' && !fresh.mode && item.mode) {
+              return { ...fresh, mode: item.mode }
+            }
+            return fresh
           })
           const existing = new Set(refreshed.map((item) => item.id))
           return [...refreshed, ...latest.filter((item) => !existing.has(item.id))]
@@ -834,6 +852,7 @@ export function useChat(token: string | null) {
     loadingEarlier,
     earlierError,
     sending,
+    sendingMode,
     progress,
     acting: actingCount > 0,
     online,

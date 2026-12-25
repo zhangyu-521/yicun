@@ -1,6 +1,7 @@
 import {
   BookOpen,
   Dumbbell,
+  Feather,
   GlassWater,
   HeartPulse,
   MoonStar,
@@ -33,6 +34,7 @@ const KIND_VISUALS: Record<string, KindVisual> = {
   food: { label: '饮食', Icon: Utensils },
   weight: { label: '体重', Icon: Scale },
   mood: { label: '心情', Icon: Sparkles },
+  reflection: { label: '感想', Icon: Feather },
 }
 
 export function kindVisual(kind: string, kindLabel?: string): KindVisual {

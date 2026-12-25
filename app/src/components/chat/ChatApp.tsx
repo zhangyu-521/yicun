@@ -38,6 +38,7 @@ import { ReminderEditDialog } from '@/components/chat/ReminderEditDialog'
 import { UndoConfirmDialog } from '@/components/chat/UndoConfirmDialog'
 import type {
   AuthSession,
+  ChatMode,
   NotificationView,
 } from '@/types'
 import type { BlockContext, ReminderBlockModel } from '@/lib/blocks'
@@ -64,6 +65,8 @@ export function ChatApp() {
   const [authOpen, setAuthOpen] = useState(false)
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login')
   const [pendingIntent, setPendingIntent] = useState<string | null>(null)
+  // 当前输入模式由外层保存：登录前后、发送完成后都保持选中（默认聊天）。
+  const [mode, setMode] = useState<ChatMode>('chat')
 
   const requestAuth = useCallback((text?: string, mode: 'login' | 'register' = 'login') => {
     if (typeof text === 'string' && text.trim()) setPendingIntent(text)
@@ -78,6 +81,8 @@ export function ChatApp() {
       <ChatWorkspace
         key={session?.user.id ?? 'guest'}
         session={session}
+        mode={mode}
+        onModeChange={setMode}
         pendingIntent={pendingIntent}
         onConsumePending={consumePending}
         onRequestAuth={requestAuth}
@@ -94,12 +99,14 @@ export function ChatApp() {
 
 interface ChatWorkspaceProps {
   session: AuthSession | null
+  mode: ChatMode
+  onModeChange: (mode: ChatMode) => void
   pendingIntent: string | null
   onConsumePending: () => void
   onRequestAuth: (text?: string, mode?: 'login' | 'register') => void
 }
 
-function ChatWorkspace({ session, pendingIntent, onConsumePending, onRequestAuth }: ChatWorkspaceProps) {
+function ChatWorkspace({ session, mode, onModeChange, pendingIntent, onConsumePending, onRequestAuth }: ChatWorkspaceProps) {
   const { logout } = useAuth()
   const token = session?.token ?? null
   const chat = useChat(token)
@@ -290,9 +297,9 @@ function ChatWorkspace({ session, pendingIntent, onConsumePending, onRequestAuth
     setDraft('')
     forceScrollRef.current = true
     nearBottomRef.current = true
-    chat.send(text)
+    chat.send(text, mode)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token, chat.loading, pendingIntent, onConsumePending])
+  }, [token, chat.loading, pendingIntent, mode, onConsumePending])
 
   function submitText(raw: string, options: { clearDraft: boolean }) {
     const text = raw.trim()
@@ -305,7 +312,7 @@ function ChatWorkspace({ session, pendingIntent, onConsumePending, onRequestAuth
     if (chat.sending) return
     forceScrollRef.current = true
     nearBottomRef.current = true
-    const accepted = chat.send(text)
+    const accepted = chat.send(text, mode)
     if (accepted && options.clearDraft) setDraft('')
     if (!accepted) forceScrollRef.current = false
   }
@@ -357,7 +364,7 @@ function ChatWorkspace({ session, pendingIntent, onConsumePending, onRequestAuth
     }
     forceScrollRef.current = true
     nearBottomRef.current = true
-    const accepted = chat.send(prompt)
+    const accepted = chat.send(prompt, mode)
     if (!accepted) forceScrollRef.current = false
   }
 
@@ -461,6 +468,8 @@ function ChatWorkspace({ session, pendingIntent, onConsumePending, onRequestAuth
     } finally {
       setLoggingOut(false)
     }
+    // 退出后回到默认聊天模式，避免下一位登录用户沿用上一个账号的「感想」选择。
+    onModeChange('chat')
     logout()
     toast.success('已退出登录。')
   }
@@ -766,8 +775,11 @@ function ChatWorkspace({ session, pendingIntent, onConsumePending, onRequestAuth
           onChange={setDraft}
           onSend={handleComposerSend}
           sending={chat.sending}
+          sendingMode={chat.sendingMode}
           online={chat.online}
           authenticated={Boolean(session)}
+          mode={mode}
+          onModeChange={onModeChange}
         />
       </div>
 

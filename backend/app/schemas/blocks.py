@@ -40,6 +40,7 @@ BLOCK_TYPES: tuple[str, ...] = (
 BLOCK_SCHEMA_VERSION = 1
 MAX_BLOCKS_PER_REPLY = 8
 MAX_BLOCK_PROPS_BYTES = 16 * 1024
+RECORD_CARD_CONTENT_MAX_LENGTH = 2000
 
 RECORD_CARD_ACTIONS = ("edit_record", "void_record")
 REMINDER_CARD_ACTIONS = ("edit_notification", "cancel_notification")
@@ -145,6 +146,12 @@ class RecordCardProps(BlockPropsModel):
     tasks: list[Annotated[str, StringConstraints(min_length=1, max_length=200)]] = Field(
         default_factory=list, max_length=20
     )
+    # Read-only plain text derived exclusively from record.data["content"] for
+    # kind == "reflection".  Always "" for every other kind; other data keys
+    # never enter the card.
+    content: Annotated[
+        str, StringConstraints(max_length=RECORD_CARD_CONTENT_MAX_LENGTH)
+    ] = ""
     status: Literal["active", "voided"]
     version: Annotated[int, Field(strict=True, ge=1)]
     updatedAt: str
@@ -186,6 +193,7 @@ class RecordCardProps(BlockPropsModel):
             data["primary"] = self.primary.model_dump() if self.primary else None
         data["metrics"] = [metric.model_dump() for metric in self.metrics]
         data["tasks"] = list(self.tasks)
+        data["content"] = self.content
         data["actions"] = [action.model_dump() for action in self.actions]
         return data
 

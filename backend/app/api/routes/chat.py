@@ -29,7 +29,7 @@ UNAUTHORIZED_RESPONSE = openapi_error(
     "缺少 Token，或 Token 无效、过期", "UNAUTHORIZED", "未登录或 Token 无效"
 )
 VALIDATION_RESPONSE = openapi_error(
-    "消息内容或客户端消息 ID 校验失败", "VALIDATION_ERROR", "请求参数校验失败"
+    "消息内容、客户端消息 ID 或模式校验失败", "VALIDATION_ERROR", "请求参数校验失败"
 )
 NOT_FOUND_RESPONSE = openapi_error(
     "历史分页游标对应的消息不存在或不属于当前用户", "MESSAGE_NOT_FOUND", "消息不存在"
@@ -81,6 +81,7 @@ def post_chat_message(
                 user_id,
                 payload.content,
                 payload.clientMessageId,
+                mode=payload.mode,
             )
         }
 
@@ -106,6 +107,7 @@ def post_chat_message(
                     user_id,
                     payload.content,
                     payload.clientMessageId,
+                    mode=payload.mode,
                     on_progress=lambda step: emit(
                         "progress", {"progress": step}
                     ),

@@ -31,6 +31,10 @@ def _required_text(value: Any, field: str, *, max_length: int, label: str) -> st
 class SendChatMessageRequest(ChatInputModel):
     content: str
     clientMessageId: str
+    # "chat" keeps the existing AI/tool behaviour exactly; "reflection" is a
+    # deterministic save that never calls a model.  Unknown values are rejected
+    # by the existing request-validation handler as 400 VALIDATION_ERROR.
+    mode: Literal["chat", "reflection"] = "chat"
 
     @field_validator("content", mode="before")
     @classmethod

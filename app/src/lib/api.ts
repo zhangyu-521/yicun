@@ -1,6 +1,7 @@
 import type {
   AssistantActionName,
   AuthSession,
+  ChatMode,
   ChatPageData,
   NotificationFeed,
   NotificationView,
@@ -188,7 +189,7 @@ export interface SendMessageResult {
 
 export async function sendMessageRequest(
   token: string,
-  payload: { content: string; clientMessageId: string },
+  payload: { content: string; clientMessageId: string; mode?: ChatMode },
 ): Promise<SendMessageResult> {
   const response = await request<unknown>('/api/v1/chat/messages', {
     method: 'POST',
@@ -225,7 +226,7 @@ function parseSseBlock(block: string): { event: string; data: unknown } | null {
 
 export async function sendMessageStreamRequest(
   token: string,
-  payload: { content: string; clientMessageId: string },
+  payload: { content: string; clientMessageId: string; mode?: ChatMode },
   options: { onProgress?: (step: ProgressStep) => void } = {},
 ): Promise<SendMessageResult> {
   const controller = new AbortController()

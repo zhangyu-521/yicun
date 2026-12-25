@@ -18,6 +18,9 @@ export interface AuthSession {
 
 export type RecordStatus = 'active' | 'voided'
 
+/** 聊天输入框的两种模式：普通聊天 / 感想（后端确定性保存为 reflection 记录）。 */
+export type ChatMode = 'chat' | 'reflection'
+
 export interface RecordPrimary {
   value: string
   unit: string
@@ -46,6 +49,11 @@ export interface RecordCardProps {
   tags: string[]
   /** 可选只读事项：仅来自 data.tasks 的净化字符串列表（最多 20 条，每条不超过 200 字符）。 */
   tasks?: string[]
+  /**
+   * 可选只读正文：仅 reflection 记录会由后端从 data.content 派生。
+   * 纯文本（可含换行），前端只按文本渲染，不解释 HTML。
+   */
+  content?: string
   occurredOn: string
   status: RecordStatus
   version: number
@@ -141,6 +149,8 @@ export interface UserMessage {
   content: string
   clientMessageId?: string | null
   createdAt: string
+  /** 发送这条消息时使用的模式；后端可回传，缺省时前端保留本地乐观消息上的值。 */
+  mode?: ChatMode
   /** 仅前端使用：发送状态。 */
   delivery?: 'sending' | 'sent' | 'failed'
   error?: string
