@@ -305,6 +305,7 @@
 
   .composer-input::placeholder {
     color: oklch(55% 0.022 150 / 0.7);
+    font-size: 14px;
   }
 
   .header-fade {

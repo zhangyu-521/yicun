@@ -94,7 +94,7 @@ export function Composer({ value, onChange, onSend, sending, online, authenticat
                     data-testid={`composer-mode-${option.value}`}
                     onClick={() => { if (!selected) onModeChange(option.value) }}
                     className={cn(
-                      'inline-flex min-h-8 min-w-[54px] items-center justify-center rounded-full px-3.5 text-[12.5px] font-medium leading-none transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--surface)]',
+                      'inline-flex min-h-7 min-w-[46px] items-center justify-center rounded-full px-2.5 text-[11.5px] font-medium leading-none transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--surface)]',
                       selected
                         ? 'bg-[var(--primary)] text-[var(--primary-foreground)] shadow-[0_8px_16px_-10px_oklch(30%_0.07_155/0.85)]'
                         : 'text-[var(--ink-600)] hover:bg-[var(--leaf-100)] hover:text-[var(--leaf-700)]',
