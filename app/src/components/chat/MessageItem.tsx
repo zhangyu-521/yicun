@@ -80,15 +80,9 @@ export function MessageItem({ entry, ctx, highlighted, onRetry }: MessageItemPro
   return (
     <div
       data-timeline-id={entry.id}
-      className={cn('msg-rise flex w-full min-w-0 items-start gap-2.5', highlighted && 'msg-highlight')}
+      className={cn('msg-rise flex w-full min-w-0', highlighted && 'msg-highlight')}
     >
-      <span
-        aria-hidden="true"
-        className="leaf-seal mt-0.5 grid size-8 shrink-0 place-items-center rounded-full"
-      >
-        <span className="font-display text-[15px] font-semibold leading-none text-[var(--paper-50)]">寸</span>
-      </span>
-      <div className="min-w-0 flex-1 sm:max-w-[690px]">
+      <div className="min-w-0 flex-1 sm:max-w-[720px]">
         {hasText && !hasBlocks && <ReplyNote text={entry.text} />}
         {hasText && hasBlocks && (
           <div className="reply-lead msg-rise">

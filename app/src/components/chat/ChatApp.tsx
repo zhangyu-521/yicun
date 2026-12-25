@@ -10,7 +10,6 @@ import {
   BellRing,
   CloudOff,
   Dumbbell,
-  Leaf,
   LoaderCircle,
   LogIn,
   LogOut,
@@ -521,12 +520,9 @@ function ChatWorkspace({ session, mode, onModeChange, pendingIntent, onConsumePe
   return (
     <div className="relative mx-auto flex h-dvh w-full max-w-[860px] flex-col overflow-hidden">
       <header className="header-fade relative z-20 shrink-0 border-b border-[var(--line-soft)]">
-        <div className="flex min-h-[60px] w-full items-center justify-between gap-2 px-4 pb-2.5 pt-[calc(env(safe-area-inset-top,0px)+10px)] sm:px-6">
-          <div className="flex min-w-0 shrink-0 items-center gap-2.5">
-            <span aria-hidden="true" className="leaf-seal grid size-9 shrink-0 place-items-center rounded-full">
-              <Leaf className="size-[17px] text-[var(--paper-50)]" />
-            </span>
-            <h1 className="font-display text-[25px] font-semibold leading-none tracking-[0.18em] text-[var(--foreground)]">
+        <div className="flex min-h-[50px] w-full items-center justify-between gap-2 px-3.5 pb-1 pt-[calc(env(safe-area-inset-top,0px)+5px)] sm:px-5">
+          <div className="flex min-w-0 shrink-0 items-center">
+            <h1 className="brand-wordmark font-display text-[21px] font-semibold leading-none tracking-[0.06em] text-[var(--foreground)]">
               一寸
             </h1>
           </div>
@@ -649,7 +645,7 @@ function ChatWorkspace({ session, mode, onModeChange, pendingIntent, onConsumePe
         aria-relevant="additions text"
         className="chat-scroll relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden focus:outline-none"
       >
-        <div className="mx-auto flex min-h-full w-full flex-col px-3.5 pb-7 pt-5 sm:px-6 sm:pb-9 sm:pt-7">
+        <div className="mx-auto flex min-h-full w-full flex-col px-3.5 pb-4 pt-3 sm:px-6 sm:pb-6 sm:pt-5">
           {!session && (
             <WelcomeState
               authenticated={false}
@@ -730,7 +726,7 @@ function ChatWorkspace({ session, mode, onModeChange, pendingIntent, onConsumePe
               )}
 
               {timelineLength > 0 && (
-                <div className="flex flex-col gap-5 sm:gap-6">
+                <div className="flex flex-col gap-4 sm:gap-5">
                   {timeline.map((entry) => (
                     <MessageItem
                       key={entry.id}
@@ -909,22 +905,10 @@ function WelcomeState({
   onRequestAuth?: () => void
 }) {
   return (
-    <div className="flex flex-1 flex-col items-center justify-center px-1 py-8 text-center sm:py-14">
-      <div className="welcome-orb relative mb-5 grid size-[72px] place-items-center rounded-full sm:size-[84px]">
-        <span aria-hidden="true" className="leaf-seal absolute inset-0 rounded-full" />
-        <Leaf className="relative size-7 text-[var(--paper-50)] sm:size-8" aria-hidden="true" />
-      </div>
-      <p className="text-[11px] font-medium uppercase tracking-[0.32em] text-[var(--leaf-700)]">
-        一寸 · 把日子轻轻记下
-      </p>
-      <h2 className="font-display mt-3 max-w-[19rem] break-words text-[28px] font-semibold leading-[1.3] tracking-[0.04em] text-[var(--foreground)] sm:max-w-none sm:text-[34px]">
+    <div className="flex flex-1 flex-col items-center justify-center px-1 py-6 text-center sm:py-10">
+      <h2 className="font-display max-w-[19rem] break-words text-[28px] font-semibold leading-[1.3] tracking-[0.04em] text-[var(--foreground)] sm:max-w-none sm:text-[34px]">
         {authenticated ? '说一句，就记下了。' : '把今天的事，说给一寸听。'}
       </h2>
-      <p className="mt-3 max-w-[27rem] text-[13.5px] leading-[1.9] text-[var(--ink-600)] sm:text-sm">
-        {authenticated
-          ? '记录、统计和提醒，都可以直接开口。说的每件事只属于你的账号，不用去找功能或填表格。'
-          : '登录后，一句话就能记下一笔、问一句近况、设一个提醒。不登录不会保存任何内容。'}
-      </p>
 
       <ul className="mt-6 grid w-full max-w-[440px] gap-2" aria-label="可以这样对我说">
         {EXAMPLES.map(({ text, icon: Icon }, index) => (
@@ -947,9 +931,6 @@ function WelcomeState({
         ))}
       </ul>
 
-      <p className="mt-4 text-[11px] leading-5 text-[var(--ink-500)]">
-        {authenticated ? '也可以随便说，不限于这些例子。' : '点示例或直接输入，会先请你登录或注册。'}
-      </p>
       {!authenticated && onRequestAuth && (
         <button
           type="button"

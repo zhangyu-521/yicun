@@ -16,11 +16,8 @@ export function ThinkingIndicator({ steps = [] }: { steps?: ProgressStep[] }) {
       aria-live="polite"
       aria-label="一寸正在处理"
       data-testid="thinking-indicator"
-      className="msg-rise flex w-full min-w-0 items-start gap-2.5"
+      className="msg-rise flex w-full min-w-0"
     >
-      <span aria-hidden="true" className="leaf-seal mt-0.5 grid size-8 shrink-0 place-items-center rounded-full">
-        <span className="font-display text-[15px] font-semibold leading-none text-[var(--paper-50)]">寸</span>
-      </span>
       <div className="reply-note progress-note min-w-0">
         <div className="flex items-center gap-2 text-[11px] font-medium leading-5 tracking-[0.1em] text-[var(--leaf-700)]">
           <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />

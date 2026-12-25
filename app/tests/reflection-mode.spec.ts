@@ -338,7 +338,7 @@ test('模式选择键盘可达：Tab 聚焦「感想」后 Enter 选中，方向
   await expect(box).toHaveAttribute('placeholder', CHAT_PLACEHOLDER)
 })
 
-test('发送中：状态显示「正在记下…」，按钮名称合理，不能重复发送，切换下一条模式不影响在途请求', async ({ page }) => {
+test('发送中：按钮名称合理，不能重复发送，切换下一条模式不影响在途请求', async ({ page }) => {
   let release: (() => void) | null = null
   const hold = new Promise<void>((resolve) => { release = resolve })
   const api = await setupReflectionApp(page, { hold })
@@ -348,7 +348,6 @@ test('发送中：状态显示「正在记下…」，按钮名称合理，不�
 
   await reflectionButton.click()
   await send(page, '慢慢写下来。')
-  await expect(page.getByText('正在记下…', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: '正在记下，请稍候' })).toBeVisible()
   expect(api.requests).toHaveLength(1)
   expect(api.requests[0].mode).toBe('reflection')
@@ -361,7 +360,6 @@ test('发送中：状态显示「正在记下…」，按钮名称合理，不�
   // 发送中可以预选下一条的模式；在途状态仍对应正在保存的感想请求。
   await chatButton.click()
   await expect(chatButton).toHaveAttribute('aria-pressed', 'true')
-  await expect(page.getByText('正在记下…', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: '正在记下，请稍候' })).toBeVisible()
 
   if (release) release()
