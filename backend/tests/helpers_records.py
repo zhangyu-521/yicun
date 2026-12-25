@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Generator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
@@ -243,7 +243,9 @@ def make_pending(
         expected_versions={record.id: record.version for record in records},
         summary=summary or f"将一次撤销 {len(records)} 条记录：{'、'.join(r.title for r in records)}",
         payload={"reason": "test"},
-        expires_at=expires_at or datetime(2026, 12, 25, 0, 0, 0),
+        # 默认过期时间必须相对真实当前时间取未来：写死日历时间会在到期后让
+        # 既有 confirm_pending_action 测试集体返回 CONFIRM_EXPIRED。
+        expires_at=expires_at or (datetime.now(UTC).replace(tzinfo=None) + timedelta(days=1)),
         status=status,
         version=1,
         created_at=stamp,

@@ -357,6 +357,11 @@ def build_weekly_review(
     with the same rules purely for neutral comparisons.
     """
     del now  # read-time derivation: only week boundaries from the caller matter
+    # Guard against date arithmetic overflow for pathological inputs such as
+    # 0001-01-01 (a Monday accepted by FastAPI's date parser). Such a week can
+    # never contain records and must behave like any other empty/invalid week.
+    if week_start < date.min + timedelta(days=7) or week_start > date.max - timedelta(days=6):
+        return None
     week_end = week_start + timedelta(days=6)
     previous_start = week_start - timedelta(days=7)
     previous_end = week_start - timedelta(days=1)

@@ -358,8 +358,16 @@ function ChatWorkspace({ session, pendingIntent, onConsumePending, onRequestAuth
   function openWeekly() {
     setSheetOpen(false)
     setWeeklyOpen(true)
+    weeklySeenAttemptRef.current = null
     // 打开面板时同时刷新 current 与往期（跨周后上一周要立刻进入往期）。
     void weekly.refresh()
+  }
+
+  // 用户显式刷新/重试：清掉本次打开的已读重试防抖，刷新成功后若当前回顾仍未读会重新尝试标记。
+  // 轮询/自动刷新不经过这里，避免已读失败后后台反复 POST。
+  function handleWeeklyRefresh() {
+    weeklySeenAttemptRef.current = null
+    return weekly.refresh()
   }
 
   function handleWeeklyOpenChange(next: boolean) {
@@ -727,6 +735,7 @@ function ChatWorkspace({ session, pendingIntent, onConsumePending, onRequestAuth
             open={weeklyOpen}
             onOpenChange={handleWeeklyOpenChange}
             weekly={weekly}
+            onRefresh={handleWeeklyRefresh}
             onRestoreFocus={() => weeklyTriggerRef.current?.focus({ preventScroll: true })}
           />
         </>

@@ -1457,6 +1457,25 @@ def test_api_seen_idempotent_404_and_user_isolation(client, database) -> None:
     assert invalid_calendar.json()["error"]["code"] == "VALIDATION_ERROR"
 
 
+def test_api_seen_date_min_returns_404_instead_of_date_overflow(client, database) -> None:
+    """0001-01-01 is a Monday accepted by FastAPI but cannot have a previous week."""
+    _engine, factory = database
+    with factory() as db:
+        assert (
+            service.build_weekly_review(
+                db, "user-1", date.min, tz_name="Asia/Shanghai"
+            )
+            is None
+        )
+    response = client.post(
+        "/api/v1/weekly-reviews/0001-01-01/seen", headers=auth_headers()
+    )
+    assert response.status_code == 404
+    error = response.json()["error"]
+    assert error["code"] == "WEEKLY_REVIEW_NOT_FOUND"
+    assert set(error) == {"code", "message", "fields"}
+
+
 def test_openapi_declares_weekly_review_routes_and_error_responses() -> None:
     schema = app.openapi()
     paths = schema["paths"]

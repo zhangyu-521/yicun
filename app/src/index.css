@@ -733,6 +733,20 @@
   text-wrap: pretty;
 }
 
+/* 透明纸/叶底色：Tailwind 3 不会为 bg-[var(--x)]/NN 生成规则，这里用原生 CSS 明确定义。 */
+.weekly-paper-85 { background-color: oklch(98.4% 0.008 120 / 0.85); }
+.weekly-paper-80 { background-color: oklch(98.4% 0.008 120 / 0.8); }
+.weekly-paper-70 { background-color: oklch(98.4% 0.008 120 / 0.7); }
+.weekly-paper-60 { background-color: oklch(98.4% 0.008 120 / 0.6); }
+.weekly-leaf-70 { background-color: oklch(92% 0.035 140 / 0.7); }
+.weekly-leaf-55 { background-color: oklch(92% 0.035 140 / 0.55); }
+.weekly-skeleton { background-color: oklch(94% 0.014 125 / 0.8); }
+.weekly-back-button:hover { background-color: oklch(92% 0.035 140 / 0.4); }
+.weekly-archive-item[data-active="false"]:hover {
+  border-color: var(--weekly-line);
+  background-color: oklch(98.4% 0.008 120 / 0.8);
+}
+
 .weekly-rise {
   animation: weekly-rise 440ms cubic-bezier(0.22, 0.8, 0.3, 1) both;
 }

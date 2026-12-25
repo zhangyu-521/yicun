@@ -44,6 +44,8 @@ interface WeeklyReviewSheetProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   weekly: UseWeeklyReviewResult
+  /** 显式刷新（刷新按钮/错误重试）：由 ChatApp 清空已读重试防抖后再拉 current + history。 */
+  onRefresh: () => void | Promise<void>
   /** Sheet 关闭后把焦点还给页头「回顾」按钮（Banner 打开后已被卸载，Radix 自动还原会落空）。 */
   onRestoreFocus?: () => void
 }
@@ -58,7 +60,7 @@ const PRIMARY_BUTTON =
  * 页边注式的睡眠 / 工作日志 / 其它、七日足迹小柱与往期目录。
  * 状态：加载骨架 / 错误 + 重试 / 空状态（仅当前回顾区；往期列表仍可查看）。
  */
-export function WeeklyReviewSheet({ open, onOpenChange, weekly, onRestoreFocus }: WeeklyReviewSheetProps) {
+export function WeeklyReviewSheet({ open, onOpenChange, weekly, onRefresh, onRestoreFocus }: WeeklyReviewSheetProps) {
   const {
     current,
     reviews,
@@ -71,12 +73,13 @@ export function WeeklyReviewSheet({ open, onOpenChange, weekly, onRestoreFocus }
     historyRefreshing,
     historyError,
     markSeenError,
-    refresh,
     refreshHistory,
     markSeen,
   } = weekly
 
-  const [selected, setSelected] = useState<WeeklyReview | null>(null)
+  // 只记住选中的周次，渲染时从最新 reviews 里取对象：刷新后详情跟着更新；
+  // 该周若因记录全部作废而从列表消失，自动回落到当前回顾。
+  const [selectedWeekStart, setSelectedWeekStart] = useState<string | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
 
   // 每次打开都回到当前回顾；往期只在本次打开内切换。
@@ -84,9 +87,12 @@ export function WeeklyReviewSheet({ open, onOpenChange, weekly, onRestoreFocus }
   const [wasOpen, setWasOpen] = useState(open)
   if (wasOpen !== open) {
     setWasOpen(open)
-    if (open) setSelected(null)
+    if (open) setSelectedWeekStart(null)
   }
 
+  const selected = selectedWeekStart
+    ? reviews.find((item) => item.weekStart === selectedWeekStart) ?? null
+    : null
   const selectedWeek = selected && selected.weekStart !== current?.weekStart ? selected : null
   const viewing = selectedWeek ?? current
   const viewingHistory = selectedWeek !== null
@@ -113,11 +119,11 @@ export function WeeklyReviewSheet({ open, onOpenChange, weekly, onRestoreFocus }
         key={viewing.weekStart}
         review={viewing}
         isHistory={viewingHistory}
-        onBack={() => setSelected(null)}
+        onBack={() => setSelectedWeekStart(null)}
       />
     )
   } else if (error) {
-    main = <ReviewError error={error} busy={refreshing || loading} onRetry={() => { void refresh() }} />
+    main = <ReviewError error={error} busy={refreshing || loading} onRetry={() => { void onRefresh() }} />
   } else if (!loaded) {
     main = <ReviewSkeleton />
   } else {
@@ -165,7 +171,7 @@ export function WeeklyReviewSheet({ open, onOpenChange, weekly, onRestoreFocus }
               <button
                 type="button"
                 data-testid="weekly-refresh"
-                onClick={() => { void refresh() }}
+                onClick={() => { void onRefresh() }}
                 disabled={refreshing || loading}
                 aria-label={refreshing ? '正在刷新回顾' : '刷新回顾'}
                 title="刷新回顾"
@@ -194,7 +200,7 @@ export function WeeklyReviewSheet({ open, onOpenChange, weekly, onRestoreFocus }
             <div
               role="status"
               data-testid="weekly-seen-notice"
-              className="mb-4 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-[12px] border border-[var(--weekly-line)] bg-[var(--weekly-paper)]/85 px-3 py-2 text-[11px] leading-[1.7] text-[var(--ink-600)]"
+              className="weekly-paper-85 mb-4 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-[12px] border border-[var(--weekly-line)] px-3 py-2 text-[11px] leading-[1.7] text-[var(--ink-600)]"
             >
               <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                 已读状态暂时没有同步成功，回顾内容不受影响。
@@ -221,7 +227,7 @@ export function WeeklyReviewSheet({ open, onOpenChange, weekly, onRestoreFocus }
               historyRefreshing={historyRefreshing}
               historyError={historyError}
               onRefresh={() => { void refreshHistory() }}
-              onSelect={setSelected}
+              onSelect={(item) => setSelectedWeekStart(item.weekStart)}
             />
           )}
         </div>
@@ -269,7 +275,7 @@ function ReviewDetail({
             type="button"
             data-testid="weekly-back-to-current"
             onClick={onBack}
-            className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-[var(--weekly-line)] bg-[var(--weekly-paper)]/85 px-3.5 text-[11.5px] font-medium text-[var(--leaf-700)] transition-colors hover:border-[var(--weekly-line-strong)] hover:bg-[var(--leaf-100)]/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--weekly-paper)]"
+              className="weekly-paper-85 weekly-back-button inline-flex min-h-10 items-center gap-1.5 rounded-full border border-[var(--weekly-line)] px-3.5 text-[11.5px] font-medium text-[var(--leaf-700)] transition-colors hover:border-[var(--weekly-line-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--weekly-paper)]"
           >
             <ArrowLeft className="size-3.5" aria-hidden="true" />
             返回当前回顾
@@ -390,7 +396,7 @@ function ReviewDetail({
                   <div className="flex min-w-0 items-start gap-2.5">
                     <span
                       aria-hidden="true"
-                      className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full bg-[var(--leaf-100)]/70 text-[var(--leaf-700)]"
+                    className="weekly-leaf-70 mt-0.5 grid size-8 shrink-0 place-items-center rounded-full text-[var(--leaf-700)]"
                     >
                       <MoonStar className="size-[15px]" />
                     </span>
@@ -423,7 +429,7 @@ function ReviewDetail({
                   <div className="flex min-w-0 items-start gap-2.5">
                     <span
                       aria-hidden="true"
-                      className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full bg-[var(--leaf-100)]/70 text-[var(--leaf-700)]"
+                    className="weekly-leaf-70 mt-0.5 grid size-8 shrink-0 place-items-center rounded-full text-[var(--leaf-700)]"
                     >
                       <NotebookPen className="size-[15px]" />
                     </span>
@@ -455,7 +461,7 @@ function ReviewDetail({
                   <div className="flex min-w-0 shrink-0 items-start gap-2.5">
                     <span
                       aria-hidden="true"
-                      className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full bg-[var(--leaf-100)]/70 text-[var(--leaf-700)]"
+                    className="weekly-leaf-70 mt-0.5 grid size-8 shrink-0 place-items-center rounded-full text-[var(--leaf-700)]"
                     >
                       <Shapes className="size-[15px]" />
                     </span>
@@ -646,7 +652,7 @@ function ArchiveSection({
         <div role="status" aria-live="polite" className="mt-3 grid gap-2">
           <span className="sr-only">正在翻往期的周记…</span>
           {[0, 1, 2].map((item) => (
-            <div key={item} className="h-[56px] animate-pulse rounded-[14px] bg-[var(--paper-100)]/80 motion-reduce:animate-none" />
+            <div key={item} className="weekly-skeleton h-[56px] animate-pulse rounded-[14px] motion-reduce:animate-none" />
           ))}
         </div>
       ) : pastReviews.length > 0 ? (
@@ -668,8 +674,8 @@ function ArchiveSection({
                   className={cn(
                     'weekly-archive-item group flex min-h-[56px] w-full min-w-0 items-center gap-2.5 rounded-[14px] border px-3 py-2.5 text-left transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--weekly-paper)]',
                     active
-                      ? 'border-[var(--weekly-line-strong)] bg-[var(--leaf-100)]/55'
-                      : 'border-transparent hover:border-[var(--weekly-line)] hover:bg-[var(--weekly-paper)]/80',
+                  ? 'weekly-leaf-55 border-[var(--weekly-line-strong)]'
+                  : 'border-transparent',
                   )}
                 >
                   <span className="min-w-0 flex-1">
@@ -756,7 +762,7 @@ function ReviewError({ error, busy, onRetry }: { error: string; busy: boolean; o
     <div
       role="alert"
       data-testid="weekly-review-error"
-      className="weekly-rise flex flex-col items-center rounded-[22px] border border-dashed border-[var(--weekly-line-strong)] bg-[var(--weekly-paper)]/70 px-5 py-9 text-center"
+      className="weekly-rise weekly-paper-70 flex flex-col items-center rounded-[22px] border border-dashed border-[var(--weekly-line-strong)] px-5 py-9 text-center"
     >
       <span aria-hidden="true" className="grid size-12 place-items-center rounded-full bg-[var(--danger-soft)] text-[var(--danger)]">
         <AlertCircle className="size-5" />
@@ -792,7 +798,7 @@ function ReviewEmpty() {
   return (
     <div
       data-testid="weekly-review-empty"
-      className="weekly-rise flex flex-col items-center rounded-[22px] border border-dashed border-[var(--weekly-line-strong)] bg-[var(--weekly-paper)]/60 px-5 py-10 text-center"
+      className="weekly-rise weekly-paper-60 flex flex-col items-center rounded-[22px] border border-dashed border-[var(--weekly-line-strong)] px-5 py-10 text-center"
     >
       <span aria-hidden="true" className="weekly-empty-art">
         <Feather className="size-5" />

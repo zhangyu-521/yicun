@@ -165,6 +165,8 @@ interface SetupOptions {
   displayName?: string
   failCurrent?: boolean
   failHistory?: boolean
+  /** current 接口返回 401，用来验证回顾静默请求不会触发全局登出。 */
+  currentUnauthorized?: boolean
   seenResponses?: SeenResponse[]
   /** 让 current 请求挂起，用来断言加载骨架。 */
   holdCurrent?: Promise<void>
@@ -230,12 +232,20 @@ async function setupWeeklyApp(page: Page, options: SetupOptions = {}): Promise<W
 
   await page.route(/\/api\/v1\/weekly-reviews\/current$/, async (route) => {
     api.currentRequests += 1
+    // 先拍下响应快照再等待 gate：这样「在途 GET 晚于 POST seen 返回」测试能真实返回旧 seenAt=null。
+    const snapshot = api.current
     if (api.currentGate) await api.currentGate
+    if (options.currentUnauthorized) {
+      await fulfillJson(route, 401, {
+        error: { code: 'UNAUTHORIZED', message: '未登录或 Token 无效', fields: {} },
+      })
+      return
+    }
     if (api.failCurrent) {
       await fulfillJson(route, 500, { error: { code: 'INTERNAL_ERROR', message: ERROR_MESSAGE } })
       return
     }
-    await fulfillJson(route, 200, { data: { review: api.current } })
+    await fulfillJson(route, 200, { data: { review: snapshot } })
   })
 
   await page.route(/\/api\/v1\/weekly-reviews\?/, async (route) => {
@@ -922,4 +932,84 @@ test('12. 加载中：打开面板显示骨架，current 返回后替换为回�
   await expect(sheet.getByTestId('weekly-review-expense')).toHaveText('¥356.00')
   await expect(sheet.getByTestId('weekly-review-summary')).toContainText('这一周你花了 ¥356.00')
   await expect.poll(() => api.seenRequests.length).toBe(1)
+})
+
+test('13. 回顾接口 401 只静默失败：不触发全局登出 / 失效提示，聊天与通知照常', async ({ page }) => {
+  const api = await setupWeeklyApp(page, {
+    current: currentReview(),
+    reviews: [currentReview(), previousReview()],
+    currentUnauthorized: true,
+  })
+
+  await expect.poll(() => api.currentRequests).toBeGreaterThanOrEqual(1)
+  await expect.poll(() => api.chatRequests).toBeGreaterThanOrEqual(1)
+  await expect.poll(() => api.notificationsRequests).toBeGreaterThanOrEqual(1)
+  await page.waitForTimeout(250)
+
+  // 仍在登录态：退出按钮在，未出现“登录状态已失效”的全局提示或登录弹窗。
+  await expect(page.getByRole('button', { name: '退出登录' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '登录 / 注册' })).toHaveCount(0)
+  await expect(page.getByText('登录状态已失效，请重新登录。')).toHaveCount(0)
+  await expect(page.getByTestId('weekly-review-banner')).toHaveCount(0)
+  await expect(page.getByLabel('给一寸发消息')).toBeVisible()
+})
+
+test('14. 在途 GET 晚于已读 POST 返回：本地已读不回退，Banner 保持收起、无未读点', async ({ page }) => {
+  let release: () => void = () => undefined
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const api = await setupWeeklyApp(page, {
+    current: currentReview(),
+    reviews: [currentReview(), previousReview()],
+  })
+
+  const banner = page.getByTestId('weekly-review-banner')
+  await expect(banner).toBeVisible()
+
+  // 让打开面板触发的 refresh GET 挂起，并返回「旧 seenAt=null」的快照。
+  api.currentGate = gate
+  await banner.click()
+  const sheet = page.getByTestId('weekly-review-sheet')
+  await expect(sheet.getByTestId('weekly-review-detail')).toBeVisible()
+  await expect.poll(() => api.seenRequests.length).toBe(1)
+  await expect.poll(() => api.currentRequests).toBeGreaterThanOrEqual(2)
+
+  // POST 已成功：Banner 收起、未读点消失。
+  await expect(banner).toHaveCount(0)
+  const trigger = page.getByTestId('weekly-review-trigger')
+  await expect(trigger).toHaveAttribute('data-unread', 'false')
+  await expect(trigger).toHaveAttribute('aria-label', '回顾')
+
+  // 释放晚到的旧 GET：响应仍是 seenAt=null，但本地已读不得被覆盖回未读。
+  release()
+  await page.waitForTimeout(350)
+  await expect(page.getByTestId('weekly-review-banner')).toHaveCount(0)
+  await expect(trigger).toHaveAttribute('data-unread', 'false')
+  await expect(trigger).toHaveAttribute('aria-label', '回顾')
+  await expect(page.getByTestId('weekly-review-unread-dot')).toHaveCount(0)
+  await expect(sheet.getByTestId('weekly-review-detail')).toBeVisible()
+  await expect(sheet.getByTestId('weekly-review-summary')).toContainText('这一周你花了 ¥356.00')
+})
+
+test('15. 已读失败后点面板「刷新」：显式刷新会重试标记已读，成功后 Banner 收起', async ({ page }) => {
+  const api = await setupWeeklyApp(page, {
+    current: currentReview(),
+    reviews: [currentReview(), previousReview()],
+    seenResponses: [{ status: 500, body: { error: { code: 'INTERNAL_ERROR', message: ERROR_MESSAGE } } }],
+  })
+
+  await page.getByTestId('weekly-review-banner').click()
+  const sheet = page.getByTestId('weekly-review-sheet')
+  await expect(sheet.getByTestId('weekly-seen-notice')).toBeVisible()
+  await expect.poll(() => api.seenRequests.length).toBe(1)
+  await expect(page.getByTestId('weekly-review-banner')).toBeVisible()
+
+  // 显式刷新：清掉本次打开的失败防抖，GET 成功后自动重试 POST seen。
+  await sheet.getByTestId('weekly-refresh').click()
+  await expect.poll(() => api.seenRequests.length).toBe(2)
+  await expect(page.getByTestId('weekly-review-banner')).toHaveCount(0)
+  await expect(sheet.getByTestId('weekly-seen-notice')).toHaveCount(0)
+  await expect(page.getByTestId('weekly-review-trigger')).toHaveAttribute('aria-label', '回顾')
+  await expect(sheet.getByTestId('weekly-review-detail')).toBeVisible()
 })

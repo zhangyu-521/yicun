@@ -357,9 +357,10 @@ function buildFallbackSummary(review: {
   sleep: WeeklyReviewSleep | null
   workLog: WeeklyReviewWorkLog | null
   otherKinds: WeeklyReviewOtherKind[]
+  daily: WeeklyReviewDaily[]
 }): string {
   const clauses: string[] = []
-  if (review.expense.count > 0) {
+  if (scaled(decimalOr(review.expense.total, '0'), 2) > 0n) {
     clauses.push(`花了 ${formatMoney(review.expense.total, review.expense.currency || 'CNY')}`)
   }
   if (review.exercise.count > 0) {
@@ -370,13 +371,16 @@ function buildFallbackSummary(review: {
     clauses.push(`睡了 ${review.sleep.nights} 晚、平均 ${formatHours(review.sleep.averageHours)} 小时`)
   }
   if (review.workLog) {
-    clauses.push(`写下 ${review.workLog.entries} 条工作日志`)
+    clauses.push(`写了 ${review.workLog.entries} 条工作日志、记下 ${review.workLog.tasks} 项任务`)
   }
   if (review.otherKinds.length > 0) {
-    clauses.push(`还记下了 ${review.otherKinds.map((item) => `${item.name} ${item.count} 次`).join('、')}`)
+    clauses.push(`还记录了${review.otherKinds.map((item) => `${item.name} ${item.count} 条`).join('、')}`)
   }
   // 与后端一致使用周次中性的「这一周你…」；Banner 标题固定为「上周回顾」，但摘要不假设周次。
-  if (clauses.length === 0) return '这一周，你留下了自己的记录。'
+  if (clauses.length === 0) {
+    const totalRecords = review.daily.reduce((total, day) => total + day.records, 0)
+    return `这一周你记下了 ${totalRecords} 条记录。`
+  }
   return `这一周你${clauses.join('，')}。`
 }
 
@@ -446,7 +450,7 @@ export function normalizeWeeklyReview(raw: unknown): WeeklyReview | null {
 
   const rawSeenAt = text(raw.seenAt)
   const seenAt = rawSeenAt && !Number.isNaN(Date.parse(rawSeenAt)) ? rawSeenAt : null
-  const summary = text(raw.summary) || buildFallbackSummary({ expense, exercise, sleep, workLog, otherKinds })
+  const summary = text(raw.summary) || buildFallbackSummary({ expense, exercise, sleep, workLog, otherKinds, daily })
 
   return {
     weekStart,
