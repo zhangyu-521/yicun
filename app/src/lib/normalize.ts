@@ -3,6 +3,16 @@ import type {
   ChatMessage,
   ChatPageData,
   ChatMode,
+  GoalAggregation,
+  GoalComparator,
+  GoalMetricConfig,
+  GoalMilestone,
+  GoalProgress,
+  GoalProgressItem,
+  GoalRecurrence,
+  GoalStatus,
+  GoalType,
+  GoalView,
   NotificationFeed,
   NotificationView,
   ProgressStatus,
@@ -272,6 +282,208 @@ export function normalizeRecordDetail(rawData: unknown): RecordDetail {
   const record = normalizeRecordFull(rawData.record)
   if (!record) throw malformed('记录详情暂时无法读取，请稍后重试。')
   return { record, kind: normalizeKind(rawData.kind) }
+}
+
+// ---------------------------------------------------------------------------
+// 目标（通用目标系统 v1）
+// 后端字段缺失 / 类型漂移（字符串、数字、null 混用）时收敛到可安全渲染的形状：
+// - current / target 统一为十进制字符串或 null；
+// - percent 收敛为 0..100 整数或 null；
+// - open 目标即使误带 progress 也不在 UI 层渲染成假进度（由 lib/goals.ts 判断）。
+// ---------------------------------------------------------------------------
+
+const GOAL_TYPES: readonly GoalType[] = ['metric', 'milestones', 'open']
+const GOAL_STATUSES: readonly GoalStatus[] = ['active', 'paused', 'achieved', 'abandoned']
+const GOAL_COMPARATORS: readonly GoalComparator[] = ['gte', 'lte']
+const GOAL_AGGREGATIONS: readonly GoalAggregation[] = ['count', 'sum', 'average']
+const GOAL_RECURRENCES: readonly GoalRecurrence[] = ['none', 'weekly', 'monthly']
+const GOAL_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+const GOAL_DECIMAL_RE = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/
+const GOAL_MILESTONES_MAX_ITEMS = 50
+const GOAL_TITLE_MAX_LENGTH = 200
+const GOAL_DESCRIPTION_MAX_LENGTH = 2000
+
+/** 去掉首尾空白并按字符（非 UTF-16 码元）截断；非字符串视为空。 */
+function goalClippedText(value: unknown, max: number): string {
+  if (typeof value !== 'string') return ''
+  const chars = Array.from(value.trim())
+  return chars.length > max ? chars.slice(0, max).join('') : chars.join('')
+}
+
+function goalDecimalOrNull(value: unknown): string | null {
+  if (typeof value === 'string') {
+    const raw = value.trim()
+    return GOAL_DECIMAL_RE.test(raw) ? raw : null
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+  return null
+}
+
+function goalDateOrNull(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const raw = value.trim()
+  return GOAL_DATE_RE.test(raw) ? raw : null
+}
+
+function goalTypeOf(value: unknown): GoalType | null {
+  return typeof value === 'string' && (GOAL_TYPES as readonly string[]).includes(value) ? (value as GoalType) : null
+}
+
+function goalStatusOf(value: unknown): GoalStatus | null {
+  return typeof value === 'string' && (GOAL_STATUSES as readonly string[]).includes(value) ? (value as GoalStatus) : null
+}
+
+/** 进度：缺省 / 非法值一律收敛为 null，不抛错、不让面板白屏。 */
+export function normalizeGoalProgress(raw: unknown): GoalProgress {
+  const source = isRecord(raw) ? raw : {}
+  const comparator = typeof source.comparator === 'string' && (GOAL_COMPARATORS as readonly string[]).includes(source.comparator)
+    ? (source.comparator as GoalComparator)
+    : null
+  const percentRaw = finiteNumber(source.percent)
+  const unit = typeof source.unit === 'string' && source.unit.trim() ? source.unit.trim() : null
+  return {
+    current: goalDecimalOrNull(source.current),
+    target: goalDecimalOrNull(source.target),
+    unit,
+    comparator,
+    achieved: typeof source.achieved === 'boolean' ? source.achieved : null,
+    percent: percentRaw === null ? null : Math.min(100, Math.max(0, Math.round(percentRaw))),
+    periodStart: goalDateOrNull(source.periodStart),
+    periodEnd: goalDateOrNull(source.periodEnd),
+  }
+}
+
+function normalizeGoalMetric(raw: unknown): GoalMetricConfig | null {
+  if (!isRecord(raw)) return null
+  const aggregation = typeof raw.aggregation === 'string' && (GOAL_AGGREGATIONS as readonly string[]).includes(raw.aggregation)
+    ? (raw.aggregation as GoalAggregation)
+    : null
+  const comparator = typeof raw.comparator === 'string' && (GOAL_COMPARATORS as readonly string[]).includes(raw.comparator)
+    ? (raw.comparator as GoalComparator)
+    : null
+  const target = goalDecimalOrNull(raw.target)
+  if (!aggregation || !comparator || target === null) return null
+  return {
+    kind: goalClippedText(raw.kind, 80),
+    aggregation,
+    unit: goalClippedText(raw.unit, 48),
+    comparator,
+    target,
+  }
+}
+
+function normalizeGoalMilestones(raw: unknown): GoalMilestone[] | null {
+  if (!Array.isArray(raw)) return null
+  const milestones: GoalMilestone[] = []
+  const seen = new Set<string>()
+  for (const item of raw) {
+    if (!isRecord(item)) continue
+    const title = goalClippedText(item.title, GOAL_TITLE_MAX_LENGTH)
+    if (!title) continue
+    const baseId = goalClippedText(item.id, 80) || `milestone-${milestones.length + 1}`
+    let id = baseId
+    let suffix = 1
+    while (seen.has(id)) {
+      suffix += 1
+      id = `${baseId}-${suffix}`
+    }
+    seen.add(id)
+    milestones.push({ id, title, done: item.done === true })
+    if (milestones.length >= GOAL_MILESTONES_MAX_ITEMS) break
+  }
+  return milestones.length > 0 ? milestones : null
+}
+
+function buildGoalView(raw: Record<string, unknown>, fallbackId: string | null): GoalView | null {
+  const id = goalClippedText(raw.id, 128) || fallbackId || ''
+  const title = goalClippedText(raw.title, GOAL_TITLE_MAX_LENGTH)
+  if (!id || !title) return null
+  const metric = normalizeGoalMetric(raw.metric)
+  const milestones = normalizeGoalMilestones(raw.milestones)
+  const type = goalTypeOf(raw.type) ?? goalTypeOf(raw.goalType) ?? (metric ? 'metric' : milestones ? 'milestones' : 'open')
+  const status = goalStatusOf(raw.status) ?? 'active'
+  const recurrence = typeof raw.recurrence === 'string' && (GOAL_RECURRENCES as readonly string[]).includes(raw.recurrence)
+    ? (raw.recurrence as GoalRecurrence)
+    : 'none'
+  // 规范形状是 goal.progress；同时兼容把进度字段摊平在目标对象上的旧/扁平 props。
+  const progress = normalizeGoalProgress(isRecord(raw.progress) ? raw.progress : raw)
+  const description = goalClippedText(raw.description, GOAL_DESCRIPTION_MAX_LENGTH)
+  return {
+    id,
+    title,
+    description: description || null,
+    type,
+    status,
+    startOn: goalDateOrNull(raw.startOn) ?? '',
+    targetOn: goalDateOrNull(raw.targetOn),
+    recurrence,
+    metric,
+    milestones,
+    progress,
+    createdAt: text(raw.createdAt),
+    updatedAt: text(raw.updatedAt),
+    version: finiteNumber(raw.version) ?? 1,
+  }
+}
+
+/** GoalView 防御性归一化：缺少 id / title 的条目返回 null（由调用方跳过或降级）。 */
+export function normalizeGoal(raw: unknown): GoalView | null {
+  if (!isRecord(raw)) return null
+  return buildGoalView(raw, null)
+}
+
+/**
+ * goal_card 块 props 归一化：后端始终给 `{goal: GoalView}`（卡片子集，可能不含 description / milestones）；
+ * 同时兼容扁平 props（GoalView 字段直接在 props 顶层、或进度字段摊平）作为防御性兜底。
+ * 卡片缺少 id 时补一个稳定占位 id，仅用于 React key / data 属性，不参与任何写操作。
+ */
+export function normalizeGoalCard(raw: unknown): GoalView | null {
+  if (!isRecord(raw)) return null
+  if (isRecord(raw.goal)) {
+    const nested = buildGoalView(raw.goal, 'goal-card')
+    if (nested) return nested
+  }
+  return buildGoalView(raw, 'goal-card')
+}
+
+/** GET /api/v1/goals 的列表归一化：非数组视为格式异常；非法条目忽略、同 id 去重、保留服务端顺序。 */
+export function normalizeGoalList(raw: unknown): GoalView[] {
+  if (!Array.isArray(raw)) throw malformed('目标列表暂时无法读取，请稍后重试。')
+  const goals: GoalView[] = []
+  const seen = new Set<string>()
+  for (const item of raw) {
+    const goal = normalizeGoal(item)
+    if (!goal || seen.has(goal.id)) continue
+    seen.add(goal.id)
+    goals.push(goal)
+  }
+  return goals
+}
+
+/** 周报 goals 条目归一化：合法条目才保留；缺省/非数组一律为空数组（不渲染目标区块）。 */
+export function normalizeGoalProgressItems(raw: unknown): GoalProgressItem[] {
+  if (!Array.isArray(raw)) return []
+  const items: GoalProgressItem[] = []
+  const seen = new Set<string>()
+  for (const entry of raw) {
+    if (!isRecord(entry)) continue
+    const id = goalClippedText(entry.id, 128)
+    const title = goalClippedText(entry.title, GOAL_TITLE_MAX_LENGTH)
+    if (!id || !title || seen.has(id)) continue
+    seen.add(id)
+    const metric = normalizeGoalMetric(entry.metric)
+    const milestones = normalizeGoalMilestones(entry.milestones)
+    items.push({
+      id,
+      title,
+      type: goalTypeOf(entry.type) ?? goalTypeOf(entry.goalType) ?? (metric ? 'metric' : milestones ? 'milestones' : 'open'),
+      status: goalStatusOf(entry.status) ?? 'active',
+      progress: normalizeGoalProgress(isRecord(entry.progress) ? entry.progress : entry),
+      targetOn: goalDateOrNull(entry.targetOn),
+    })
+    if (items.length >= 100) break
+  }
+  return items
 }
 
 const ACTION_FALLBACKS: RecordAction[] = [

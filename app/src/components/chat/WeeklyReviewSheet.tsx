@@ -3,12 +3,14 @@ import {
   AlertCircle,
   ArrowLeft,
   BookOpenText,
+  Check,
   ChevronRight,
   LoaderCircle,
   MoonStar,
   NotebookPen,
   RefreshCw,
   Shapes,
+  Target,
   X,
 } from 'lucide-react'
 import {
@@ -18,7 +20,7 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { cn } from '@/lib/utils'
-import type { WeeklyReview } from '@/types'
+import type { GoalProgressItem, WeeklyReview } from '@/types'
 import type { UseWeeklyReviewResult } from '@/hooks/useWeeklyReview'
 import { WEEKLY_REVIEW_HISTORY_SHOW_LIMIT } from '@/hooks/useWeeklyReview'
 import {
@@ -35,6 +37,13 @@ import {
   sleepTrend,
   type WeeklyReviewTrend,
 } from '@/lib/weeklyReview'
+import {
+  GOAL_STATUS_LABELS,
+  GOAL_TYPE_LABELS,
+  describeGoalProgress,
+  formatGoalDate,
+} from '@/lib/goals'
+import { GoalProgressBar } from '@/components/goals/GoalProgressBar'
 
 interface WeeklyReviewSheetProps {
   open: boolean
@@ -423,6 +432,11 @@ function ReviewDetail({
           </section>
         )}
 
+        {/* 目标进度：只展示后端返回的 active 目标；无目标不渲染。 */}
+        {review.goals && review.goals.length > 0 && (
+          <ReviewGoalsSection goals={review.goals} />
+        )}
+
         {/* 七日足迹 */}
         <section
           aria-labelledby="weekly-footprint-heading"
@@ -480,6 +494,115 @@ function ReviewDetail({
         </section>
       </article>
     </div>
+  )
+}
+
+function ReviewGoalsSection({ goals }: { goals: GoalProgressItem[] }) {
+  return (
+    <section
+      aria-labelledby="weekly-goals-heading"
+      data-testid="weekly-review-goals"
+      className="weekly-rise mt-7"
+      style={{ animationDelay: '180ms' }}
+    >
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <h3 id="weekly-goals-heading" className="font-display text-[14.5px] font-semibold tracking-[0.1em] text-[var(--ink-900)]">
+          目标
+        </h3>
+        <span className="font-numeric text-[10.5px] tracking-[0.06em] text-[var(--ink-500)]">
+          共 {goals.length} 项
+        </span>
+      </div>
+      <ul className="mt-2 border-t border-[var(--weekly-line)]" aria-label="目标进度">
+        {goals.map((goal) => {
+          const display = describeGoalProgress(goal.type, goal.progress)
+          const typeLabel = GOAL_TYPE_LABELS[goal.type] ?? '方向性'
+          const statusLabel = GOAL_STATUS_LABELS[goal.status] ?? '进行中'
+          const targetDate = formatGoalDate(goal.targetOn)
+          const showProgress = goal.type !== 'open' && display.showProgress && display.summary !== null
+          return (
+            <li
+              key={goal.id}
+              data-testid="weekly-goal-item"
+              data-goal-id={goal.id}
+              data-goal-type={goal.type}
+              data-goal-status={goal.status}
+              data-achieved={display.achieved ? 'true' : 'false'}
+              className="border-b border-[var(--weekly-line)] py-3"
+            >
+              <div className="flex min-w-0 items-start gap-2.5">
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'grid size-8 shrink-0 place-items-center rounded-full',
+                    display.achieved ? 'bg-[var(--leaf-700)] text-[var(--paper-50)]' : 'weekly-leaf-70 text-[var(--leaf-700)]',
+                  )}
+                >
+                  <Target className="size-[15px]" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="font-display break-words text-[14px] font-semibold leading-snug tracking-[0.01em] text-[var(--ink-900)] [overflow-wrap:anywhere]">
+                    {goal.title}
+                  </p>
+                  <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-4 text-[var(--ink-500)]">
+                    <span>{typeLabel}</span>
+                    {targetDate && (
+                      <>
+                        <span aria-hidden="true" className="size-1 rounded-full bg-[var(--line-strong)]" />
+                        <span>目标日期 {targetDate}</span>
+                      </>
+                    )}
+                  </p>
+                </div>
+                {!showProgress && (
+                  <span
+                    data-testid="weekly-goal-status"
+                    className="inline-flex shrink-0 items-center rounded-full bg-[var(--mint-50)] px-2.5 py-1 text-[10.5px] font-medium leading-4 text-[var(--leaf-700)]"
+                  >
+                    {statusLabel}
+                  </span>
+                )}
+              </div>
+              {showProgress && display.summary && (
+                <div className="mt-2 pl-[42px]">
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                    <p
+                      data-testid="weekly-goal-summary"
+                      className={cn(
+                        'flex min-w-0 items-start gap-1.5 text-[12.5px] font-medium leading-5',
+                        display.achieved ? 'text-[var(--leaf-700)]' : 'text-[var(--ink-900)]',
+                      )}
+                    >
+                      {display.achieved && <Check className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />}
+                      <span className="min-w-0 break-words [overflow-wrap:anywhere]">{display.summary}</span>
+                    </p>
+                    {display.percent !== null && (
+                      <span
+                        data-testid="weekly-goal-percent"
+                        className={cn(
+                          'font-numeric shrink-0 text-[11px] font-semibold leading-5',
+                          display.achieved ? 'text-[var(--leaf-700)]' : 'text-[var(--ink-600)]',
+                        )}
+                      >
+                        {display.percent}%
+                      </span>
+                    )}
+                  </div>
+                  {display.percent !== null && (
+                    <GoalProgressBar
+                      percent={display.percent}
+                      achieved={display.achieved}
+                      label={`${goal.title} 的进度`}
+                      className="mt-1.5"
+                    />
+                  )}
+                </div>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+    </section>
   )
 }
 

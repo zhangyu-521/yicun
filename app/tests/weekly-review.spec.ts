@@ -1412,7 +1412,7 @@ test('19. 390px 菜单关闭：Enter 打开；关闭按钮 / Esc / 遮罩都关�
   const menuText = await menu.innerText()
   expect(menuText.replace('@weekly_e2e', '')).not.toMatch(/[A-Za-z]/)
 
-  // 长昵称在 390px 内截断，不产生横向溢出；面板贴底，四个按钮都在屏内且高度 ≥44px。
+  // 长昵称在 390px 内截断，不产生横向溢出；面板贴底，五个按钮（关闭 / 回顾 / 目标 / 通知 / 退出）都在屏内且高度 ≥44px。
   // 底部面板有 500ms 的滑入动画：等它的动画全部结束后再量真实布局，避免量到仍在视口下方滑动的中间帧。
   await page.waitForFunction(() => {
     const sheet = document.querySelector('[data-testid="mobile-menu-sheet"]')
@@ -1449,7 +1449,8 @@ test('19. 390px 菜单关闭：Enter 打开；关闭按钮 / Esc / 遮罩都关�
   expect(layout.title).not.toBeNull()
   expect(layout.title!.scrollWidth).toBeGreaterThan(layout.title!.clientWidth)
   expect(layout.title!.right).toBeLessThanOrEqual(layout.menu.right)
-  expect(layout.buttons).toHaveLength(4)
+  // 目标系统 v1 在「回顾」之后新增了「目标」入口，菜单按钮由 4 个变为 5 个。
+  expect(layout.buttons).toHaveLength(5)
   for (const button of layout.buttons) {
     expect(button.left).toBeGreaterThanOrEqual(layout.menu.left)
     expect(button.right).toBeLessThanOrEqual(layout.menu.right + 1)

@@ -7,6 +7,7 @@ from app.core.config import get_settings
 from app.db.init_db import ensure_database
 from app.db.session import Base
 from app.models import chat as _chat  # noqa: F401
+from app.models import goals as _goals  # noqa: F401
 from app.models import notifications as _notifications  # noqa: F401
 from app.models import records as _records  # noqa: F401
 from app.models import user as _user  # noqa: F401

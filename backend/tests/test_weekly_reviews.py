@@ -1004,15 +1004,16 @@ def test_weekly_review_migration_revision_chain_and_ops() -> None:
     config = AlembicConfig(str(BACKEND_DIR / "alembic.ini"))
     config.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
     script = ScriptDirectory.from_config(config)
-    assert script.get_heads() == ["20261224_0005"]
+    assert script.get_heads() == ["20261225_0006"]
     revision = script.get_revision("20261224_0005")
     assert revision is not None
     assert revision.down_revision == "20261223_0004"
     lineage = [
         rev.revision
-        for rev in script.walk_revisions(base="base", head="20261224_0005")
+        for rev in script.walk_revisions(base="base", head="20261225_0006")
     ]
     assert lineage == [
+        "20261225_0006",
         "20261224_0005",
         "20261223_0004",
         "20261222_0003",
@@ -1139,8 +1140,10 @@ def test_api_current_review_full_shape_and_empty_week(client, database) -> None:
         review = body["data"]["review"]
         assert set(review) == {
             "weekStart", "weekEnd", "timezone", "summary", "expense",
-            "exercise", "sleep", "workLog", "otherKinds", "daily", "seenAt",
+            "exercise", "sleep", "workLog", "otherKinds", "daily", "goals",
+            "seenAt",
         }
+        assert review["goals"] == []
         assert review["weekStart"] == week.isoformat()
         assert review["weekEnd"] == (week + timedelta(days=6)).isoformat()
         assert review["timezone"] == "Asia/Shanghai"

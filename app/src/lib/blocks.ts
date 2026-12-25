@@ -1,6 +1,6 @@
 import { z } from 'zod'
-import type { RawAssistantBlock, RecordAction } from '@/types'
-import { isRecord, normalizeRecordContent, normalizeRecordTasks } from '@/lib/normalize'
+import type { GoalView, RawAssistantBlock, RecordAction } from '@/types'
+import { isRecord, normalizeGoalCard, normalizeRecordContent, normalizeRecordTasks } from '@/lib/normalize'
 
 /**
  * Generative UI 的前端块契约（与后端 schemaVersion=1 对齐）。
@@ -17,6 +17,7 @@ export const BLOCK_TYPES = [
   'confirm',
   'reminder_card',
   'suggestion_chips',
+  'goal_card',
 ] as const
 
 export type BlockType = (typeof BLOCK_TYPES)[number]
@@ -33,6 +34,7 @@ export const BLOCK_FALLBACKS: Record<BlockType, string> = {
   confirm: '这条确认暂时无法显示，请回到对话里再确认一次。',
   reminder_card: '这张提醒卡暂时无法显示，可以在对话里问我提醒的状态。',
   suggestion_chips: '这些建议暂时无法显示，你可以直接输入想说的话。',
+  goal_card: '这张目标卡片暂时无法显示，可以在对话里问我目标的状态。',
 }
 
 const valueText = z.union([z.string(), z.number().finite()]).transform((value) => String(value))
@@ -336,6 +338,20 @@ export const suggestionChipsSchema = z.looseObject({
 })).refine((data) => data.suggestions.length > 0, { message: '推荐问题为空' })
 
 export type SuggestionChipsModel = z.infer<typeof suggestionChipsSchema>
+
+// ---------------------------------------------------------------------------
+// goal_card
+// 后端契约（已与 goals-backend 对齐）：props = { goal: GoalView 卡片子集 }，始终嵌套。
+// 卡片子集包含 id,title,type,status,startOn,targetOn,recurrence,metric,progress,...
+// 不包含 description / milestones；这里仍兼容扁平 props 与缺失字段，避免旧数据/异常块白屏。
+// 只读渲染，无任何受控动作。
+// ---------------------------------------------------------------------------
+
+export const goalCardSchema = z.unknown()
+  .transform((value) => normalizeGoalCard(value))
+  .refine((value): value is GoalView => value !== null, { message: '目标卡缺少目标标题' })
+
+export type GoalCardModel = z.infer<typeof goalCardSchema>
 
 // ---------------------------------------------------------------------------
 // 公共工具

@@ -274,6 +274,75 @@ export type AssistantActionName =
   | 'edit_notification'
 
 // ---------------------------------------------------------------------------
+// 目标（通用目标系统 v1）
+// 契约见 docs/superpowers/specs/2026-12-25-goals-system-design.md 第 2 / 6 节。
+// 进度由服务端实时计算；金额 / 数值一律保留十进制字符串，前端只做展示格式化。
+// ---------------------------------------------------------------------------
+
+export type GoalType = 'metric' | 'milestones' | 'open'
+export type GoalStatus = 'active' | 'paused' | 'achieved' | 'abandoned'
+export type GoalRecurrence = 'none' | 'weekly' | 'monthly'
+export type GoalComparator = 'gte' | 'lte'
+export type GoalAggregation = 'count' | 'sum' | 'average'
+export type GoalStatusFilter = GoalStatus | 'all'
+
+/** 仅 metric 目标有配置；`target` 是十进制字符串。 */
+export interface GoalMetricConfig {
+  kind: string
+  aggregation: GoalAggregation
+  unit: string
+  comparator: GoalComparator
+  target: string
+}
+
+export interface GoalMilestone {
+  id: string
+  title: string
+  done: boolean
+}
+
+/** 服务端实时计算的目标进度；open 目标各字段均为 null（前端不渲染假进度）。 */
+export interface GoalProgress {
+  current: string | null
+  target: string | null
+  unit: string | null
+  comparator: GoalComparator | null
+  achieved: boolean | null
+  percent: number | null
+  periodStart: string | null
+  periodEnd: string | null
+}
+
+/** GET /api/v1/goals 的 GoalView（camelCase）。 */
+export interface GoalView {
+  id: string
+  title: string
+  description: string | null
+  type: GoalType
+  status: GoalStatus
+  startOn: string
+  targetOn: string | null
+  recurrence: GoalRecurrence
+  metric: GoalMetricConfig | null
+  milestones: GoalMilestone[] | null
+  progress: GoalProgress
+  createdAt: string
+  updatedAt: string
+  version: number
+}
+
+/** 周报附带的目标进度条目：仅 active 目标；无完整配置与描述。 */
+export interface GoalProgressItem {
+  id: string
+  title: string
+  type: GoalType
+  status: GoalStatus
+  progress: GoalProgress
+  /** 目标日期（YYYY-MM-DD）或 null。 */
+  targetOn?: string | null
+}
+
+// ---------------------------------------------------------------------------
 // 周末回顾（站内周报）
 // 契约见 docs/superpowers/specs/2026-12-24-weekly-review-design.md 第 4 节。
 // 金额/分钟/小时一律保留十进制字符串，前端只做展示格式化，不用浮点做金额运算。
@@ -349,6 +418,11 @@ export interface WeeklyReview {
   workLog: WeeklyReviewWorkLog | null
   otherKinds: WeeklyReviewOtherKind[]
   daily: WeeklyReviewDaily[]
+  /**
+   * 周报「目标」区块：后端仅返回 active 目标的进度；没有目标时为空数组。
+   * 旧响应缺省该字段时按空数组处理（不渲染目标区块）。
+   */
+  goals?: GoalProgressItem[]
   /** UTC ISO（Z）或 null；只对当前回顾展示未读。 */
   seenAt: string | null
 }

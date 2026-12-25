@@ -295,7 +295,7 @@ def test_provider_tool_loop_reconstructs_messages_and_persists(database):
     assert card["primary"]["value"] == "35"
     assert len(scripted.requests) == 2
     first_request, second_request = scripted.requests
-    assert len(first_request["tools"]) == 11
+    assert len(first_request["tools"]) == 14
     assert first_request["context"]["today"].isoformat() == "2026-12-22"
     assert first_request["context"]["timezone"] == "Asia/Shanghai"
     system = first_request["messages"][0]

@@ -3,6 +3,8 @@ import type {
   AuthSession,
   ChatMode,
   ChatPageData,
+  GoalStatusFilter,
+  GoalView,
   NotificationFeed,
   NotificationView,
   ProgressStep,
@@ -20,6 +22,7 @@ import {
   malformed,
   normalizeAssistantMessage,
   normalizeChatPage,
+  normalizeGoalList,
   normalizeNotification,
   normalizeNotificationFeed,
   normalizeProgressStep,
@@ -525,4 +528,24 @@ export async function markWeeklyReviewSeenRequest(token: string, weekStart: stri
   const review = normalizeWeeklyReview(data.review)
   if (!review) throw malformed('回顾的已读状态暂时无法确认，请稍后重试。')
   return review
+}
+
+// ---------------------------------------------------------------------------
+// 目标（通用目标系统 v1）
+// 面板打开时显式拉取；普通失败只进 GoalsSheet 的错误/重试态，不弹全局错误、不影响聊天/通知/回顾
+// （401 仍沿用全局登录失效处理）。
+// ---------------------------------------------------------------------------
+
+const GOAL_STATUS_FILTERS: readonly GoalStatusFilter[] = ['all', 'active', 'paused', 'achieved', 'abandoned']
+
+/** GET /api/v1/goals?status=all：全部目标（服务端已按 active 优先排序，前端再做一次稳定排序兜底）。 */
+export async function fetchGoalsRequest(
+  token: string,
+  status: GoalStatusFilter = 'all',
+): Promise<GoalView[]> {
+  const safeStatus: GoalStatusFilter = GOAL_STATUS_FILTERS.includes(status) ? status : 'all'
+  const params = new URLSearchParams({ status: safeStatus })
+  const response = await request<unknown>(`/api/v1/goals?${params.toString()}`, { token })
+  const data = recordOf(response)
+  return normalizeGoalList(data.goals)
 }

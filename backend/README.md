@@ -11,6 +11,7 @@ FastAPI + SQLAlchemy 2 + MySQL + Alembic。整个产品的业务入口是一个�
 - 模型适配层 `app/ai`：配置密钥后用 OpenAI-compatible 工具调用；无密钥时用本地确定性中文规则演示，能力有限，生产请接真实模型。
 - 通知表即持久队列：独立 worker 到点投递站内通知，可选 Web Push，支持取消、免打扰、总开关与防重；当前有每用户 50 条 scheduled 上限（不是发送频控），主动通知日/周上限字段尚未执行。
 - 站内「周末回顾」：按用户时区在每周一自然切到刚结束的完整自然周（周一至周日），由读取时即时计算支出、锻炼、睡眠、工作日志、其它种类与上一周对比；只持久化已读标记，不存快照、不调用模型、不依赖 Web Push/系统通知。详情见 [周末回顾设计](../docs/superpowers/specs/2026-12-24-weekly-review-design.md)。
+- 通用目标 v1（表 `user_goals`，避开旧业务遗留 `goals` 表）：量化目标（绑定记录 kind + count/sum/average + gte/lte + 周/月/一次周期，进度实时算）、里程碑目标、方向性目标；REST `/api/v1/goals`；AI 工具 14 个（新增 `create_goal`/`list_goals`/`update_goal`）与 `goal_card` 块；周报 `review.goals` 仅 active 目标。详情见 [目标系统设计](../docs/superpowers/specs/2026-12-25-goals-system-design.md)。
 
 ## 本地启动
 
@@ -105,6 +106,6 @@ Copy-Item .env.example .env
 .\.venv\Scripts\python.exe -m alembic current
 ```
 
-单元/接口测试使用 SQLite 内存或隔离数据库，不需要真实模型或 MySQL；本地 MySQL 已按迁移链升级到 `20261224_0005`。旧业务表不随新迁移自动删除，历史迁移保留用于已部署环境升级。
+单元/接口测试使用 SQLite 内存或隔离数据库，不需要真实模型或 MySQL；本地 MySQL 已按迁移链升级到 `20261225_0006`。旧业务表（含旧 `goals`）不随新迁移自动删除，历史迁移保留用于已部署环境升级。
 
 目录结构：`app/ai`（provider 适配）、`app/models`（核心与辅助表）、`app/schemas`（严格入参/块 props）、`app/services`（记录/统计/块/动作/聊天/工具/通知）、`app/api/routes`、`app/workers/notifier.py`、`migrations/versions/`（`20261222_0003_chat_records.py` 建表、`20261223_0004_chat_message_trace.py` 加 trace 列）、`tests/`。

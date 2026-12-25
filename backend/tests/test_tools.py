@@ -60,8 +60,11 @@ def test_tool_catalog_is_strict_and_openai_compatible():
         "update_notification",
         "cancel_notification",
         "list_notifications",
+        "create_goal",
+        "list_goals",
+        "update_goal",
     }
-    assert len(names) == len(set(names)) == 11
+    assert len(names) == len(set(names)) == 14
     for spec in tools_service.TOOL_SPECS:
         wire = spec.to_openai()
         assert wire["type"] == "function"

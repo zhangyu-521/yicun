@@ -4,6 +4,7 @@ import {
   LoaderCircle,
   LogOut,
   NotebookTabs,
+  Target,
   X,
 } from 'lucide-react'
 import {
@@ -22,11 +23,14 @@ interface MobileMenuSheetProps {
   user: Pick<User, 'displayName' | 'username'>
   /** 当前回顾未读（只在菜单项上标「新」）。 */
   weeklyUnread: boolean
+  /** 已知的进行中目标数量（面板成功加载后回传）；为 0 时不显示徽标。 */
+  goalsActiveCount?: number
   /** 站内通知未读数（>99 显示 99+）。 */
   notificationUnreadCount: number
   /** 正在退出登录：退出项禁用并显示进行中的图标。 */
   loggingOut: boolean
   onOpenWeekly: () => void
+  onOpenGoals: () => void
   onOpenNotifications: () => void
   onLogout: () => void
   /**
@@ -46,7 +50,7 @@ const MENU_LABEL =
   'min-w-0 flex-1 truncate text-left font-display text-[16.5px] font-semibold leading-snug tracking-[0.04em] text-[var(--ink-900)]'
 
 /**
- * 移动端（<640px）底部菜单：账号名 + 回顾 / 通知 / 退出登录。
+ * 移动端（<640px）底部菜单：账号名 + 回顾 / 目标 / 通知 / 退出登录。
  *
  * 只承载入口与未读状态，不写任何说明文字；纸感与通知、回顾面板同一套语言：
  * 米白纸面、顶部圆角、底部安全区留白，图标收在叶绿色圆章里。
@@ -57,9 +61,11 @@ export function MobileMenuSheet({
   onOpenChange,
   user,
   weeklyUnread,
+  goalsActiveCount = 0,
   notificationUnreadCount,
   loggingOut,
   onOpenWeekly,
+  onOpenGoals,
   onOpenNotifications,
   onLogout,
   onRestoreFocus,
@@ -139,6 +145,30 @@ export function MobileMenuSheet({
                       className="inline-flex h-[22px] shrink-0 items-center justify-center rounded-full bg-[var(--leaf-100)] px-2 text-[11px] font-semibold leading-none tracking-[0.08em] text-[var(--leaf-700)]"
                     >
                       新
+                    </span>
+                  )}
+                  <ChevronRight className="size-4 shrink-0 text-[var(--ink-500)] opacity-70" aria-hidden="true" />
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  data-testid="mobile-menu-goals"
+                  data-active-count={goalsActiveCount}
+                  onClick={onOpenGoals}
+                  className={MENU_ROW}
+                >
+                  <span aria-hidden="true" className={MENU_ICON}>
+                    <Target className="size-[18px]" />
+                  </span>
+                  <span className={MENU_LABEL}>目标</span>
+                  {goalsActiveCount > 0 && (
+                    <span
+                      data-testid="mobile-menu-goals-badge"
+                      aria-hidden="true"
+                      className="badge-pop inline-flex h-[20px] min-w-[20px] shrink-0 items-center justify-center rounded-full bg-[var(--leaf-700)] px-1.5 text-[11px] font-semibold leading-none text-[var(--paper-50)]"
+                    >
+                      {goalsActiveCount > 99 ? '99+' : goalsActiveCount}
                     </span>
                   )}
                   <ChevronRight className="size-4 shrink-0 text-[var(--ink-500)] opacity-70" aria-hidden="true" />

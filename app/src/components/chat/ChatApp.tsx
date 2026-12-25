@@ -16,6 +16,7 @@ import {
   NotebookTabs,
   ReceiptText,
   RefreshCw,
+  Target,
   UserRound,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -32,6 +33,7 @@ import { MobileMenuSheet } from '@/components/chat/MobileMenuSheet'
 import { NotificationSheet } from '@/components/chat/NotificationSheet'
 import { WeeklyReviewBanner } from '@/components/chat/WeeklyReviewBanner'
 import { WeeklyReviewSheet } from '@/components/chat/WeeklyReviewSheet'
+import { GoalsSheet } from '@/components/chat/GoalsSheet'
 import { RecordEditDialog } from '@/components/chat/RecordEditDialog'
 import { ReminderEditDialog } from '@/components/chat/ReminderEditDialog'
 import { UndoConfirmDialog } from '@/components/chat/UndoConfirmDialog'
@@ -42,6 +44,7 @@ import type {
 } from '@/types'
 import type { BlockContext, ReminderBlockModel } from '@/lib/blocks'
 import { isRecord } from '@/lib/normalize'
+import { countActiveGoals } from '@/lib/goals'
 import { clampText } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -118,7 +121,10 @@ function ChatWorkspace({ session, mode, onModeChange, pendingIntent, onConsumePe
   const [draft, setDraft] = useState('')
   const [sheetOpen, setSheetOpen] = useState(false)
   const [weeklyOpen, setWeeklyOpen] = useState(false)
+  const [goalsOpen, setGoalsOpen] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
+  /** 面板成功加载后才知道的进行中目标数；仅用于移动端菜单的可选数量徽标。 */
+  const [goalsActiveCount, setGoalsActiveCount] = useState(0)
   const [loggingOut, setLoggingOut] = useState(false)
   const [reminderEditing, setReminderEditing] = useState<ReminderBlockModel | null>(null)
   const [undoRequest, setUndoRequest] = useState<UndoRequest | null>(null)
@@ -136,6 +142,7 @@ function ChatWorkspace({ session, mode, onModeChange, pendingIntent, onConsumePe
   const preserveRef = useRef<{ prevHeight: number; prevTop: number } | null>(null)
   const undoResolveRef = useRef<((result: { ok: boolean; message?: string }) => void) | null>(null)
   const weeklyTriggerRef = useRef<HTMLButtonElement>(null)
+  const goalsTriggerRef = useRef<HTMLButtonElement>(null)
   const menuTriggerRef = useRef<HTMLButtonElement>(null)
   // 菜单关闭后是否把焦点还给页头菜单按钮：Esc / 遮罩 / 关闭按钮为 true；
   // 选择菜单项后焦点交给接下来打开的面板或新的未登录界面，置 false。
@@ -371,6 +378,7 @@ function ChatWorkspace({ session, mode, onModeChange, pendingIntent, onConsumePe
     menuRestoreFocusRef.current = false
     setMenuOpen(false)
     setSheetOpen(false)
+    setGoalsOpen(false)
     setWeeklyOpen(true)
     weeklySeenAttemptRef.current = null
     // 打开面板时同时刷新 current 与往期（跨周后上一周要立刻进入往期）。
@@ -382,14 +390,25 @@ function ChatWorkspace({ session, mode, onModeChange, pendingIntent, onConsumePe
     menuRestoreFocusRef.current = true
     setSheetOpen(false)
     setWeeklyOpen(false)
+    setGoalsOpen(false)
     setMenuOpen(true)
   }
 
-  // 页头通知铃铛与移动端菜单共用：收起回顾/菜单，再打开通知面板并刷新通知与浏览器提醒状态。
+  // 目标面板：与菜单 / 通知 / 回顾互斥；打开即由 GoalsSheet 拉取全部目标。
+  function openGoals() {
+    menuRestoreFocusRef.current = false
+    setMenuOpen(false)
+    setSheetOpen(false)
+    setWeeklyOpen(false)
+    setGoalsOpen(true)
+  }
+
+  // 页头通知铃铛与移动端菜单共用：收起回顾 / 目标 / 菜单，再打开通知面板并刷新通知与浏览器提醒状态。
   function openNotifications() {
     menuRestoreFocusRef.current = false
     setMenuOpen(false)
     setWeeklyOpen(false)
+    setGoalsOpen(false)
     setSheetOpen(true)
     void notifications.refresh()
     void push.refresh()
@@ -436,10 +455,11 @@ function ChatWorkspace({ session, mode, onModeChange, pendingIntent, onConsumePe
       const data: unknown = event.data
       if (!isRecord(data) || typeof data.type !== 'string') return
       if (data.type === 'yicun:notification-click') {
-        // 通知面板与回顾面板、移动端菜单互斥，避免两个 Sheet 同时打开。
+        // 通知面板与回顾 / 目标面板、移动端菜单互斥，避免两个 Sheet 同时打开。
         menuRestoreFocusRef.current = false
         setMenuOpen(false)
         setWeeklyOpen(false)
+        setGoalsOpen(false)
         setSheetOpen(true)
         void refreshNotifications()
         void refreshPush()
@@ -454,6 +474,12 @@ function ChatWorkspace({ session, mode, onModeChange, pendingIntent, onConsumePe
 
   async function handleLogout() {
     if (loggingOut) return
+    // 退出重置：先收起所有面板与本地目标徽标；工作区随后按 guest 重新挂载，状态彻底清空。
+    setMenuOpen(false)
+    setSheetOpen(false)
+    setWeeklyOpen(false)
+    setGoalsOpen(false)
+    setGoalsActiveCount(0)
     setLoggingOut(true)
     try {
       // 显式退出：在清 token 前 best-effort 退订（本机退订 + DELETE endpoint）。
@@ -475,6 +501,7 @@ function ChatWorkspace({ session, mode, onModeChange, pendingIntent, onConsumePe
 
   async function handleOpenNotification(notification: NotificationView) {
     setWeeklyOpen(false)
+    setGoalsOpen(false)
     setSheetOpen(false)
     const located = await chat.revealNotification(notification)
     if (located) {
@@ -552,6 +579,19 @@ function ChatWorkspace({ session, mode, onModeChange, pendingIntent, onConsumePe
                         className="weekly-unread-dot absolute right-1 top-1.5 size-2 rounded-full"
                       />
                     )}
+                  </button>
+                  <button
+                    ref={goalsTriggerRef}
+                    type="button"
+                    data-testid="goals-trigger"
+                    onClick={openGoals}
+                    aria-label="目标"
+                    aria-haspopup="dialog"
+                    title="目标"
+                    className="relative inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-full px-2.5 text-[13px] font-medium text-[var(--ink-600)] transition-colors hover:bg-[var(--nav-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] sm:px-3"
+                  >
+                    <Target className="size-[18px]" aria-hidden="true" />
+                    <span className="hidden sm:inline">目标</span>
                   </button>
                   <button
                     type="button"
@@ -786,9 +826,11 @@ function ChatWorkspace({ session, mode, onModeChange, pendingIntent, onConsumePe
             onOpenChange={setMenuOpen}
             user={session.user}
             weeklyUnread={weekly.hasUnread}
+            goalsActiveCount={goalsActiveCount}
             notificationUnreadCount={unreadCount}
             loggingOut={loggingOut}
             onOpenWeekly={openWeekly}
+            onOpenGoals={openGoals}
             onOpenNotifications={openNotifications}
             onLogout={handleLogoutFromMenu}
             onRestoreFocus={() => {
@@ -820,6 +862,20 @@ function ChatWorkspace({ session, mode, onModeChange, pendingIntent, onConsumePe
                 && typeof window.matchMedia === 'function'
                 && window.matchMedia('(min-width: 640px)').matches
               if (desktop) weeklyTriggerRef.current?.focus({ preventScroll: true })
+              else menuTriggerRef.current?.focus({ preventScroll: true })
+            }}
+          />
+          <GoalsSheet
+            open={goalsOpen}
+            onOpenChange={setGoalsOpen}
+            token={token}
+            onGoalsLoaded={(list) => setGoalsActiveCount(countActiveGoals(list))}
+            onRestoreFocus={() => {
+              // ≥640px 回焦桌面「目标」入口；<640px 回焦页头菜单按钮（桌面入口隐藏）。
+              const desktop = typeof window !== 'undefined'
+                && typeof window.matchMedia === 'function'
+                && window.matchMedia('(min-width: 640px)').matches
+              if (desktop) goalsTriggerRef.current?.focus({ preventScroll: true })
               else menuTriggerRef.current?.focus({ preventScroll: true })
             }}
           />

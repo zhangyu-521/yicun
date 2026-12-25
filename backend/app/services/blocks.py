@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import APIError
 from app.models.base import new_uuid, utc_now
 from app.models.chat import AssistantBlock, ChatMessage
+from app.models.goals import Goal
 from app.models.notifications import Notification, PendingAction
 from app.models.records import Record, RecordKind, RecordMetric
 from app.schemas.blocks import (
@@ -35,6 +36,7 @@ from app.schemas.blocks import (
 )
 from app.schemas.records import canonical_decimal_str
 from app.schemas.stats import StatsResult
+from app.services import goals as goals_service
 from app.services import kinds as kinds_service
 from app.services import records as records_service
 from app.services.time_utils import (
@@ -48,7 +50,7 @@ from app.services.units import format_display_value, unit_label
 logger = logging.getLogger(__name__)
 
 ALLOWED_BLOCK_TYPES = BLOCK_TYPES
-REFERENCE_BLOCK_TYPES = frozenset({"record_card", "reminder_card", "confirm"})
+REFERENCE_BLOCK_TYPES = frozenset({"record_card", "reminder_card", "confirm", "goal_card"})
 RECORD_CARD_TASKS_MAX_ITEMS = 20
 RECORD_CARD_TASK_MAX_LENGTH = 200
 
@@ -241,6 +243,62 @@ def build_record_card_block(
     return wrap_block("record_card", build_record_card(db, record, user_id=user_id, tz_name=tz_name))
 
 
+GOAL_CARD_GOAL_KEYS = (
+    "id",
+    "title",
+    "type",
+    "status",
+    "startOn",
+    "targetOn",
+    "recurrence",
+    "metric",
+    "progress",
+    "createdAt",
+    "updatedAt",
+    "version",
+)
+
+
+def goal_card_props(goal_view: Mapping[str, Any]) -> dict[str, Any]:
+    """Build canonical goal_card props from a trusted GoalView dict.
+
+    The card carries a compact GoalView subset (``description`` and
+    ``milestones`` are not rendered by the card and are left out so props stay
+    inside the 16KB block cap).  Extra keys are dropped, never trusted.
+    """
+    goal = goal_view.get("goal") if isinstance(goal_view.get("goal"), Mapping) else goal_view
+    raw = {"goal": {key: goal.get(key) for key in GOAL_CARD_GOAL_KEYS}}
+    return _validate_type("goal_card", raw)
+
+
+def build_goal_card_block(goal_view: Mapping[str, Any]) -> dict[str, Any]:
+    return wrap_block("goal_card", goal_card_props(goal_view))
+
+
+def build_goal_card(
+    db: Session,
+    goal: Goal,
+    *,
+    now: datetime | None = None,
+    tz_name: str | None = None,
+) -> dict[str, Any]:
+    """Query live progress for a goal row and return canonical goal_card props."""
+    view = goals_service.goal_view(db, goal, now=now, tz_name=tz_name)
+    return goal_card_props(view)
+
+
+def build_goal_card_block_for_goal(
+    db: Session,
+    goal: Goal,
+    *,
+    now: datetime | None = None,
+    tz_name: str | None = None,
+) -> dict[str, Any]:
+    return wrap_block(
+        "goal_card", build_goal_card(db, goal, now=now, tz_name=tz_name)
+    )
+
+
 def reminder_card_props(
     notification: Notification,
     *,
@@ -348,6 +406,15 @@ def _reference_id(props: Mapping[str, Any], *keys: str) -> str | None:
     return None
 
 
+def _goal_reference_id(props: Mapping[str, Any]) -> str | None:
+    goal = props.get("goal")
+    if isinstance(goal, Mapping):
+        value = goal.get("id")
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return _reference_id(props, "goalId", "id")
+
+
 def validate_or_build_block(
     block_type: str,
     props: Any,
@@ -359,9 +426,9 @@ def validate_or_build_block(
     """Validate props strictly and return canonical props.
 
     When db + user_id are supplied, reference blocks (record_card, reminder_card,
-    confirm) ignore model-supplied display fields and are rebuilt exclusively from
-    the current user's database rows. Missing/foreign references are rejected
-    uniformly with BlockValidationError("reference_not_found").
+    confirm, goal_card) ignore model-supplied display fields and are rebuilt
+    exclusively from the current user's database rows. Missing/foreign references
+    are rejected uniformly with BlockValidationError("reference_not_found").
     """
     if not isinstance(block_type, str) or block_type not in BLOCK_MODELS:
         raise BlockValidationError("unknown_block_type", "未注册的块类型")
@@ -385,6 +452,14 @@ def validate_or_build_block(
             if notification is None or notification.user_id != user_id:
                 raise BlockValidationError("reference_not_found", "引用提醒不存在")
             raw = reminder_card_props(notification)
+        elif block_type == "goal_card":
+            goal_id = _goal_reference_id(props)
+            if goal_id is None:
+                raise BlockValidationError("missing_reference", "goal_card 缺少 goal.id")
+            goal = db.get(Goal, goal_id)
+            if goal is None or goal.user_id != user_id:
+                raise BlockValidationError("reference_not_found", "引用目标不存在")
+            raw = {"goal": goals_service.goal_card_goal(db, goal, now=now)}
         else:
             confirm_id = _reference_id(props, "confirmId", "id")
             if confirm_id is None:

@@ -36,6 +36,7 @@ from app.models.base import new_uuid
 from app.models.notifications import PendingAction, ToolExecution
 from app.models.records import Record
 from app.schemas.chat import NotificationChanges
+from app.schemas.goals import GoalCreate, GoalUpdate
 from app.schemas.records import (
     DATE_PATTERN,
     DECIMAL_STRING_PATTERN,
@@ -51,6 +52,7 @@ from app.schemas.records import (
 from app.schemas.stats import STATS_METRIC_PATTERN, StatsQuery
 from app.services import assistant_actions as actions_service
 from app.services import blocks as blocks_service
+from app.services import goals as goals_service
 from app.services import kinds as kinds_service
 from app.services import notifications as notifications_service
 from app.services import records as records_service
@@ -78,6 +80,8 @@ WRITE_TOOLS: frozenset[str] = frozenset(
         "schedule_notification",
         "update_notification",
         "cancel_notification",
+        "create_goal",
+        "update_goal",
     }
 )
 
@@ -518,6 +522,28 @@ class ListNotificationsArgs(ToolArgs):
     limit: int = Field(default=20, strict=True, ge=1, le=50)
 
 
+class CreateGoalArgs(GoalCreate):
+    """create_goal arguments mirror the REST create body (strict, camelCase)."""
+
+
+class UpdateGoalArgs(GoalUpdate):
+    goalId: str = Field(
+        min_length=1,
+        max_length=MAX_ID_LENGTH,
+        description=(
+            "要修改的目标 ID。必须来自 list_goals 或当前上下文中真实的工具结果，"
+            "不能猜测；其余字段与 REST PATCH 相同，只传要修改的字段。"
+        ),
+    )
+
+
+class ListGoalsArgs(ToolArgs):
+    status: Literal["active", "paused", "achieved", "abandoned", "all"] = Field(
+        default="all",
+        description="按状态过滤；默认 all（active 在前，其余按创建时间新→旧）。",
+    )
+
+
 # ---------------------------------------------------------------------------
 # Tool catalog: names, descriptions and JSON schemas generated from the models
 # ---------------------------------------------------------------------------
@@ -533,6 +559,9 @@ TOOL_MODELS: dict[str, type[ToolArgs]] = {
     "update_notification": UpdateNotificationArgs,
     "cancel_notification": CancelNotificationArgs,
     "list_notifications": ListNotificationsArgs,
+    "create_goal": CreateGoalArgs,
+    "list_goals": ListGoalsArgs,
+    "update_goal": UpdateGoalArgs,
 }
 
 _TOOL_DESCRIPTIONS: dict[str, str] = {
@@ -547,6 +576,28 @@ _TOOL_DESCRIPTIONS: dict[str, str] = {
     "update_notification": "修改尚未发送的提醒的标题、正文或提醒时间；changes 至少包含一项。",
     "cancel_notification": "取消尚未发送的提醒。notificationId 必须来自 list_notifications 或当前上下文中真实的工具结果，不能猜测；工具成功前绝不能声称已取消。",
     "list_notifications": "列出当前用户的提醒（可按 status 过滤，默认最新在前，limit 1..50）。取消、修改提醒或回答提醒详情前，先用它取得真实的 notificationId、version、状态与时间。",
+    "create_goal": (
+        "创建一个目标并返回目标数据与目标卡。只在用户明确要求“定目标/设目标/帮我记一个目标/把……设为目标”，"
+        "或在你询问并得到用户确认后调用；随口提到的愿望、计划、打算、想法不是目标，不要自动建目标。"
+        "type：metric=量化目标，必须给 metric（kind 记录种类、aggregation count/sum/average、unit 展示单位、"
+        "comparator gte=至少/lte=不超过、target 非负十进制字符串）；milestones=里程碑目标，必须给非空 milestones 数组"
+        "（每项 {title, done?}，最多 50 项，id 可省略由服务端生成）；open=方向性目标，不需要 metric/milestones。"
+        "recurrence 默认 none；metric 可用 weekly/monthly/none，milestones/open 只能 none。"
+        "sum/average 只统计该种类的主数值，仅支持有主数值配置的种类（如 exercise、expense、sleep），"
+        "count 可用于任意合法 kind；不确定时先用 list_record_kinds 查目录。"
+        "日期用 YYYY-MM-DD，startOn 缺省为用户今天。进度由服务端实时计算，不要自己估算；"
+        "工具成功前不要声称已创建目标。"
+    ),
+    "list_goals": (
+        "列出当前用户的目标及服务端实时进度（可按 status 过滤，默认 all；active 在前）。"
+        "回答目标进度、修改目标或更新里程碑前先用它取得真实 goalId、version 与当前值，不要猜 ID 或自行估算进度。"
+    ),
+    "update_goal": (
+        "修改当前用户已有的目标。先用 list_goals 取得真实 goalId 与 version，不能猜 ID；可带 expectedVersion。"
+        "只传要改的字段：title、description、status、startOn、targetOn、recurrence、metric、milestones；"
+        "milestones 数组整体替换（保留原 id 即保留该里程碑，缺 id 的项会新建）；metric 仅适用于 metric 类型目标。"
+        "目标类型不可修改；修改后返回更新后的目标与目标卡。工具成功前不要声称已更新目标。"
+    ),
 }
 
 TOOL_SPECS: list[ToolSpec] = [
@@ -608,6 +659,9 @@ def _safe_summary(tool_name: str, model: BaseModel) -> dict[str, Any]:
         "schedule_notification": ("deliverOn", "localTime"),
         "update_notification": ("notificationId", "expectedVersion"),
         "cancel_notification": ("notificationId", "expectedVersion"),
+        "create_goal": ("type", "recurrence", "startOn", "targetOn"),
+        "update_goal": ("goalId", "expectedVersion"),
+        "list_goals": ("status",),
     }
     summary: dict[str, Any] = {"tool": tool_name}
     for key in safe_keys.get(tool_name, ()):
@@ -620,6 +674,13 @@ def _safe_summary(tool_name: str, model: BaseModel) -> dict[str, Any]:
     if tool_name in {"update_notification", "update_record"}:
         changes = data.get("changes") or {}
         summary["changedFields"] = sorted(changes.keys())
+    if tool_name == "update_goal":
+        # Only field names: never the goal title/description/milestone text.
+        summary["changedFields"] = sorted(
+            key
+            for key in model.model_fields_set
+            if key not in {"goalId", "expectedVersion"}
+        )
     return summary
 
 
@@ -1478,6 +1539,86 @@ def _handle_list_notifications(
     }
 
 
+def _goal_tool_result(
+    db: Session,
+    user_id: str,
+    goal: Any,
+    *,
+    stamp: datetime,
+) -> dict[str, Any]:
+    """Shared success payload for create_goal/update_goal (view + one card)."""
+    view = goals_service.goal_view(db, goal, now=stamp)
+    blocks = [blocks_service.build_goal_card_block(view)]
+    return {
+        "ok": True,
+        "resourceType": "goal",
+        "resourceId": goal.id,
+        "applied": True,
+        "goal": copy.deepcopy(view),
+        "blocks": blocks,
+        "result": copy.deepcopy(view),
+    }
+
+
+def _handle_create_goal(
+    db: Session,
+    user_id: str,
+    args: CreateGoalArgs,
+    *,
+    stamp: datetime,
+    source_message_id: str | None = None,
+    assistant_message_id: str | None = None,
+    idempotency_key: str | None = None,
+) -> dict[str, Any]:
+    goal = goals_service.create_goal(db, user_id, args, now=stamp, commit=False)
+    return _goal_tool_result(db, user_id, goal, stamp=stamp)
+
+
+def _handle_list_goals(
+    db: Session,
+    user_id: str,
+    args: ListGoalsArgs,
+    *,
+    stamp: datetime,
+    source_message_id: str | None = None,
+    assistant_message_id: str | None = None,
+    idempotency_key: str | None = None,
+) -> dict[str, Any]:
+    views = goals_service.list_goal_views(
+        db, user_id, status=args.status, now=stamp
+    )
+    result = {"goals": views, "count": len(views)}
+    return {
+        "ok": True,
+        "resourceType": "goals",
+        "goals": views,
+        "count": len(views),
+        "result": copy.deepcopy(result),
+    }
+
+
+def _handle_update_goal(
+    db: Session,
+    user_id: str,
+    args: UpdateGoalArgs,
+    *,
+    stamp: datetime,
+    source_message_id: str | None = None,
+    assistant_message_id: str | None = None,
+    idempotency_key: str | None = None,
+) -> dict[str, Any]:
+    current = goals_service.get_goal(db, user_id, args.goalId)
+    version = args.expectedVersion if args.expectedVersion is not None else current.version
+    data = args.model_dump(mode="json", exclude_unset=True, by_alias=True)
+    data.pop("goalId", None)
+    data["expectedVersion"] = version
+    payload = GoalUpdate.model_validate(data)
+    updated = goals_service.update_goal(
+        db, user_id, args.goalId, payload, now=stamp, commit=False
+    )
+    return _goal_tool_result(db, user_id, updated, stamp=stamp)
+
+
 Handler = Callable[..., dict[str, Any]]
 
 TOOL_HANDLERS: dict[str, Handler] = {
@@ -1492,6 +1633,9 @@ TOOL_HANDLERS: dict[str, Handler] = {
     "update_notification": _handle_update_notification,
     "cancel_notification": _handle_cancel_notification,
     "list_notifications": _handle_list_notifications,
+    "create_goal": _handle_create_goal,
+    "list_goals": _handle_list_goals,
+    "update_goal": _handle_update_goal,
 }
 
 

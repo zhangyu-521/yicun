@@ -10,7 +10,7 @@ import type {
   WeeklyReviewSleepPrevious,
   WeeklyReviewWorkLog,
 } from '@/types'
-import { isRecord, malformed } from '@/lib/normalize'
+import { isRecord, malformed, normalizeGoalProgressItems } from '@/lib/normalize'
 
 /**
  * 周末回顾的防御性归一化 + 纯展示格式化。
@@ -451,6 +451,8 @@ export function normalizeWeeklyReview(raw: unknown): WeeklyReview | null {
   const rawSeenAt = text(raw.seenAt)
   const seenAt = rawSeenAt && !Number.isNaN(Date.parse(rawSeenAt)) ? rawSeenAt : null
   const summary = text(raw.summary) || buildFallbackSummary({ expense, exercise, sleep, workLog, otherKinds, daily })
+  // 目标进度区块：后端仅返回 active 目标；旧响应没有 goals 字段时按空数组处理（不渲染该区块）。
+  const goals = normalizeGoalProgressItems(raw.goals)
 
   return {
     weekStart,
@@ -463,6 +465,7 @@ export function normalizeWeeklyReview(raw: unknown): WeeklyReview | null {
     workLog,
     otherKinds,
     daily,
+    goals,
     seenAt,
   }
 }

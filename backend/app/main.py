@@ -10,6 +10,7 @@ from app.api.routes.assistant_actions import router as assistant_actions_router
 from app.api.routes.auth import router as auth_router
 from app.api.routes.chat import router as chat_router
 from app.api.routes.database import router as database_router
+from app.api.routes.goals import router as goals_router
 from app.api.routes.health import router as health_router
 from app.api.routes.notifications import (
     push_router,
@@ -74,6 +75,7 @@ app.include_router(health_router, prefix="/api/v1")
 app.include_router(database_router, prefix="/api/v1")
 app.include_router(record_kinds_router, prefix="/api/v1", tags=["records"])
 app.include_router(records_router, prefix="/api/v1/records", tags=["records"])
+app.include_router(goals_router, prefix="/api/v1/goals", tags=["goals"])
 app.include_router(
     notifications_router,
     prefix="/api/v1/notifications",

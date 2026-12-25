@@ -14,6 +14,7 @@ from pydantic import (
     model_validator,
 )
 
+from app.schemas.goals import GoalCardGoalView
 from app.schemas.records import (
     DATE_PATTERN,
     KIND_CODE_PATTERN,
@@ -36,6 +37,7 @@ BLOCK_TYPES: tuple[str, ...] = (
     "confirm",
     "reminder_card",
     "suggestion_chips",
+    "goal_card",
 )
 BLOCK_SCHEMA_VERSION = 1
 MAX_BLOCKS_PER_REPLY = 8
@@ -451,6 +453,16 @@ class SuggestionChipsProps(BlockPropsModel):
     suggestions: list[SuggestionItem] = Field(min_length=1, max_length=4)
 
 
+class GoalCardProps(BlockPropsModel):
+    """Paper goal card: the goal's title/type/status/progress/target date.
+
+    ``goal`` is a GoalView subset (description and milestones omitted) so the
+    props stay well below the 16KB block limit even for the largest goal.
+    """
+
+    goal: GoalCardGoalView
+
+
 BLOCK_MODELS: dict[str, type[BlockPropsModel]] = {
     "record_card": RecordCardProps,
     "stat_card": StatCardProps,
@@ -459,4 +471,5 @@ BLOCK_MODELS: dict[str, type[BlockPropsModel]] = {
     "confirm": ConfirmProps,
     "reminder_card": ReminderCardProps,
     "suggestion_chips": SuggestionChipsProps,
+    "goal_card": GoalCardProps,
 }

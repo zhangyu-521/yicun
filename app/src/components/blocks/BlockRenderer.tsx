@@ -4,6 +4,7 @@ import {
   calendarBlockSchema,
   chartBlockSchema,
   confirmBlockSchema,
+  goalCardSchema,
   isBlockType,
   isSupportedVersion,
   recordCardSchema,
@@ -21,6 +22,7 @@ import { CalendarBlock } from '@/components/blocks/CalendarBlock'
 import { ConfirmBlock } from '@/components/blocks/ConfirmBlock'
 import { ReminderCard } from '@/components/blocks/ReminderCard'
 import { SuggestionChips } from '@/components/blocks/SuggestionChips'
+import { GoalCard } from '@/components/blocks/GoalCard'
 import { FallbackBlock, type FallbackReason } from '@/components/blocks/FallbackBlock'
 
 interface BlockComponentProps {
@@ -45,6 +47,7 @@ const BLOCK_REGISTRY: Record<BlockType, RegistryEntry> = {
   confirm: { schema: confirmBlockSchema, Component: ConfirmBlock },
   reminder_card: { schema: reminderBlockSchema, Component: ReminderCard },
   suggestion_chips: { schema: suggestionChipsSchema, Component: SuggestionChips },
+  goal_card: { schema: goalCardSchema, Component: GoalCard },
 }
 
 interface BoundaryProps {

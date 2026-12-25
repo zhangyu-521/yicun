@@ -22,6 +22,7 @@ from app.core.errors import APIError
 from app.models.records import Record, RecordKind
 from app.models.weekly_reviews import WeeklyReviewSeen
 from app.schemas.records import canonical_decimal_str
+from app.services import goals as goals_service
 from app.services.time_utils import format_utc, get_user_timezone, local_date, utc_now
 from app.services.units import format_money
 
@@ -356,7 +357,11 @@ def build_weekly_review(
     [week_start, week_start + 6 days] are counted. The previous week is computed
     with the same rules purely for neutral comparisons.
     """
-    del now  # read-time derivation: only week boundaries from the caller matter
+    # Week boundaries come from the caller. Goal progress is always live at
+    # read time (never a snapshot of the reviewed week): the current natural
+    # week/month is derived from the user's local today. ``now`` is still
+    # honoured so service callers/tests stay deterministic.
+    stamp = _normalize_now(now) if now is not None else utc_now()
     # Guard against date arithmetic overflow for pathological inputs such as
     # 0001-01-01 (a Monday accepted by FastAPI's date parser). Such a week can
     # never contain records and must behave like any other empty/invalid week.
@@ -463,6 +468,9 @@ def build_weekly_review(
         ),
         "otherKinds": other_kinds,
         "daily": daily,
+        "goals": goals_service.weekly_goal_progress_items(
+            db, user_id, now=stamp, tz_name=tz_name
+        ),
         "seenAt": format_utc(seen.seen_at) if seen is not None else None,
     }
 
