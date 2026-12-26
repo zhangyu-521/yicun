@@ -1,3 +1,4 @@
+import { useId } from 'react'
 import type { LucideIcon } from 'lucide-react'
 import { CalendarDays, Check, Compass, ListChecks, Target } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -35,16 +36,28 @@ interface GoalCardViewProps {
   goal: GoalView
   /** 目标面板里用 goal-item，聊天气泡内用默认的 goal-card。 */
   testId?: string
+  /**
+   * 仅在目标面板传入：编辑 / 暂停继续 / 标记达成 / 放弃 + 里程碑勾选。
+   * 聊天 goal_card 块不传，保持纯只读（无任何按钮或表单控件）。
+   */
+  actions?: {
+    disabled?: boolean
+    onEdit: () => void
+    onStatusChange: (status: GoalStatus) => void
+    onToggleMilestone: (milestoneId: string, done: boolean) => void
+  }
 }
 
 /**
- * 纸感目标卡：面板列表与聊天 goal_card 块共用的只读视图。
+ * 纸感目标卡：面板列表与聊天 goal_card 块共用。
  *
  * 只展示目标本身的标题、类型、状态、描述（若有）、进度摘要 / 进度条与目标日期；
  * 方向性目标（open）不渲染任何进度条或百分比，避免假进度。
- * 不写解释性小字、不出现英文；无任何新建 / 编辑 / 勾选动作（v1 只读）。
+ * 面板内传入 actions 时额外渲染里程碑勾选与目标操作；聊天卡片不传，保持只读。
+ * 不写解释性小字、不出现英文。
  */
-export function GoalCardView({ goal, testId = 'goal-card' }: GoalCardViewProps) {
+export function GoalCardView({ goal, testId = 'goal-card', actions }: GoalCardViewProps) {
+  const uid = useId()
   const typeLabel = GOAL_TYPE_LABELS[goal.type] ?? '方向性'
   const statusLabel = GOAL_STATUS_LABELS[goal.status] ?? '进行中'
   const TypeIcon = TYPE_ICONS[goal.type] ?? Compass
@@ -54,6 +67,13 @@ export function GoalCardView({ goal, testId = 'goal-card' }: GoalCardViewProps) 
   const targetDate = formatGoalDate(goal.targetOn)
   const description = goal.description?.trim() ?? ''
   const abandoned = goal.status === 'abandoned'
+  const interactive = Boolean(actions)
+  const milestones = goal.type === 'milestones' && goal.milestones ? goal.milestones : []
+  const controlsDisabled = actions?.disabled === true
+  const actionClass = 'inline-flex min-h-10 items-center justify-center rounded-full border px-3.5 text-[12.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--weekly-paper)] disabled:pointer-events-none disabled:opacity-45'
+  const neutralAction = 'border-[var(--line)] bg-[var(--surface)]/70 text-[var(--ink-900)] hover:bg-[var(--paper-100)]'
+  const positiveAction = 'border-[var(--line)] bg-[var(--mint-50)] text-[var(--leaf-700)] hover:bg-[var(--leaf-100)]'
+  const dangerAction = 'border-[var(--line)] bg-[var(--surface)]/70 text-[var(--danger)] hover:bg-[var(--danger-soft)]'
 
   return (
     <article
@@ -63,8 +83,9 @@ export function GoalCardView({ goal, testId = 'goal-card' }: GoalCardViewProps) 
       data-goal-type={goal.type}
       data-goal-status={goal.status}
       data-achieved={achievedLook ? 'true' : 'false'}
+      tabIndex={interactive ? -1 : undefined}
       className={cn(
-        'msg-rise paper-card relative min-w-0 overflow-hidden px-4 pb-4 pt-4 sm:px-5 sm:pb-5 sm:pt-5',
+        'msg-rise paper-card relative min-w-0 overflow-hidden px-4 pb-4 pt-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] sm:px-5 sm:pb-5 sm:pt-5',
         abandoned && 'border-dashed bg-[var(--paper-50)]/70 shadow-none',
       )}
     >
@@ -128,6 +149,51 @@ export function GoalCardView({ goal, testId = 'goal-card' }: GoalCardViewProps) 
         </p>
       )}
 
+      {interactive && actions && milestones.length > 0 && (
+        <ul
+          data-testid={`goal-milestones-${goal.id}`}
+          aria-label="里程碑清单"
+          className="mt-3 grid min-w-0 gap-0.5"
+        >
+          {milestones.map((milestone, index) => {
+            const checkboxId = `${uid}-milestone-${index}`
+            return (
+              <li key={milestone.id} className="min-w-0">
+                <label
+                  htmlFor={checkboxId}
+                  className={cn(
+                    'flex min-h-10 min-w-0 cursor-pointer items-start gap-2.5 rounded-[12px] px-1.5 py-1.5 transition-colors hover:bg-[var(--paper-100)]/70',
+                    controlsDisabled && 'cursor-default hover:bg-transparent',
+                  )}
+                >
+                  <input
+                    id={checkboxId}
+                    type="checkbox"
+                    data-testid={`goal-milestone-${goal.id}-${milestone.id}`}
+                    data-goal-id={goal.id}
+                    data-milestone-id={milestone.id}
+                    checked={milestone.done}
+                    disabled={controlsDisabled}
+                    onChange={(event) => actions.onToggleMilestone(milestone.id, event.target.checked)}
+                    className="mt-0.5 size-[18px] shrink-0 cursor-pointer accent-[var(--leaf-700)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--weekly-paper)] disabled:cursor-not-allowed disabled:opacity-60"
+                  />
+                  <span
+                    className={cn(
+                      'min-w-0 break-words text-[13.5px] leading-6 [overflow-wrap:anywhere]',
+                      milestone.done
+                        ? 'text-[var(--ink-500)] line-through decoration-[var(--leaf-700)]/45'
+                        : 'text-[var(--ink-900)]',
+                    )}
+                  >
+                    {milestone.title}
+                  </span>
+                </label>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+
       {display.showProgress && display.summary && (
         <section
           aria-label="进度"
@@ -184,6 +250,74 @@ export function GoalCardView({ goal, testId = 'goal-card' }: GoalCardViewProps) 
           <span>目标日期</span>
           <span className="font-numeric break-words [overflow-wrap:anywhere]">{targetDate}</span>
         </p>
+      )}
+
+      {interactive && actions && (
+        <div
+          role="group"
+          aria-label="目标操作"
+          data-testid={`goal-actions-${goal.id}`}
+          className="mt-3.5 flex min-w-0 flex-wrap items-center gap-2 border-t border-[var(--line-soft)] pt-3"
+        >
+          <button
+            type="button"
+            data-testid={`goal-edit-${goal.id}`}
+            onClick={actions.onEdit}
+            disabled={controlsDisabled}
+            aria-label={`编辑目标：${goal.title}`}
+            className={cn(actionClass, neutralAction)}
+          >
+            编辑
+          </button>
+          {goal.status === 'active' && (
+            <button
+              type="button"
+              data-testid={`goal-action-pause-${goal.id}`}
+              onClick={() => actions.onStatusChange('paused')}
+              disabled={controlsDisabled}
+              aria-label={`暂停目标：${goal.title}`}
+              className={cn(actionClass, neutralAction)}
+            >
+              暂停
+            </button>
+          )}
+          {goal.status === 'paused' && (
+            <button
+              type="button"
+              data-testid={`goal-action-resume-${goal.id}`}
+              onClick={() => actions.onStatusChange('active')}
+              disabled={controlsDisabled}
+              aria-label={`继续目标：${goal.title}`}
+              className={cn(actionClass, neutralAction)}
+            >
+              继续
+            </button>
+          )}
+          {(goal.status === 'active' || goal.status === 'paused') && (
+            <>
+              <button
+                type="button"
+                data-testid={`goal-action-achieve-${goal.id}`}
+                onClick={() => actions.onStatusChange('achieved')}
+                disabled={controlsDisabled}
+                aria-label={`标记达成：${goal.title}`}
+                className={cn(actionClass, positiveAction)}
+              >
+                标记达成
+              </button>
+              <button
+                type="button"
+                data-testid={`goal-action-abandon-${goal.id}`}
+                onClick={() => actions.onStatusChange('abandoned')}
+                disabled={controlsDisabled}
+                aria-label={`放弃目标：${goal.title}`}
+                className={cn(actionClass, dangerAction)}
+              >
+                放弃
+              </button>
+            </>
+          )}
+        </div>
       )}
     </article>
   )

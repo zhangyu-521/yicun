@@ -159,6 +159,19 @@ def _parse_conversions(stats_config: dict[str, Any]) -> dict[str, tuple[str, Dec
     return result
 
 
+def parse_unit_conversions(
+    stats_config: Mapping[str, Any] | None,
+) -> dict[str, tuple[str, Decimal]]:
+    """Public view of the catalog ``unitConversions`` parser.
+
+    Other services (e.g. goals) reuse the exact same parsing/validation rules
+    instead of maintaining a second interpretation of the kind config.
+    """
+    if not isinstance(stats_config, Mapping):
+        return {}
+    return _parse_conversions(dict(stats_config))
+
+
 def _aggregate(values: list[Decimal], aggregation: Aggregation) -> Decimal:
     with localcontext() as ctx:
         ctx.prec = 60

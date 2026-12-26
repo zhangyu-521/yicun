@@ -34,6 +34,7 @@ from app.db.session import Base
 from app.main import app
 from app.models import Goal
 from app.models.notifications import ToolExecution
+from app.models.records import RecordKind
 from app.schemas.blocks import BLOCK_MODELS, BLOCK_TYPES
 from app.schemas.goals import GoalCreate, GoalUpdate
 from app.services import blocks as blocks_service
@@ -929,6 +930,295 @@ def test_metric_percent_rounds_half_up_for_small_ratios(database) -> None:
 
 
 # ---------------------------------------------------------------------------
+# 3b. v1.1 unit conversion (sum/average) + compatibility validation
+# ---------------------------------------------------------------------------
+
+
+def test_metric_sum_and_average_convert_mixed_record_units(database) -> None:
+    _engine, factory = database
+    with factory() as db:
+        seed_kinds(db)
+        _add_record(db, "2026-12-01", kind="exercise", value="1", unit="hour")
+        _add_record(db, "2026-12-02", kind="exercise", value="30", unit="minute")
+        _add_record(db, "2026-12-03", kind="exercise", value="45", unit="minute")
+        _add_record(db, "2026-12-04", kind="exercise", value="0.5", unit="hour")
+        # A value-less record is skipped for sum/average (but still counted).
+        _add_record(db, "2026-12-06", kind="exercise", value=None, unit=None)
+
+        def make(aggregation: str, unit: str, target: str = "100"):
+            return _create(
+                db,
+                title=f"{aggregation} {unit}",
+                startOn="2026-12-01",
+                targetOn="2026-12-31",
+                metric=_metric_config(
+                    kind="exercise", aggregation=aggregation, unit=unit, target=target
+                ),
+            )
+
+        # hour -> minute forward conversion from stats_config.unitConversions.
+        sum_minutes = _view(db, make("sum", "minute"))["progress"]
+        assert sum_minutes["current"] == "165"  # 60 + 30 + 45 + 30
+        assert sum_minutes["unit"] == "minute"
+        avg_minutes = _view(db, make("average", "minute"))["progress"]
+        assert avg_minutes["current"] == "41.25"  # 165 / 4 converted records
+
+        # minute -> hour uses the reverse of the same conversion (divide 60).
+        sum_hours = _view(db, make("sum", "hour"))["progress"]
+        assert sum_hours["current"] == "2.75"  # 1 + 0.5 + 0.75 + 0.5
+        assert sum_hours["unit"] == "hour"
+        avg_hours = _view(db, make("average", "hour"))["progress"]
+        assert avg_hours["current"] == "0.6875"  # 2.75 / 4
+
+        # Chinese display labels are accepted as unit aliases and kept verbatim
+        # in progress.unit; the same forward conversion applies.
+        label_goal = _create(
+            db,
+            title="中文单位",
+            startOn="2026-12-01",
+            targetOn="2026-12-31",
+            metric=_metric_config(
+                kind="exercise", aggregation="sum", unit="分钟", target="200"
+            ),
+        )
+        progress = _view(db, label_goal)["progress"]
+        assert progress["current"] == "165"
+        assert progress["unit"] == "分钟"  # display keeps metric.unit as submitted
+
+        # Custom kind: km->meter configured forward, meter->km reverse; a record
+        # in an unrelated unit (kg) cannot be converted and is skipped in both
+        # sum and average instead of being added at face value.
+        db.add(
+            RecordKind(
+                code="distance",
+                name="距离",
+                schema_config={
+                    "primary": {
+                        "key": "length",
+                        "label": "距离",
+                        "unit": "km",
+                        "unitOptions": ["km", "meter", "kg"],
+                    },
+                    "metrics": [],
+                },
+                stats_config={
+                    "defaultMetric": "primary",
+                    "defaultAggregation": "sum",
+                    "unitConversions": {"km": {"to": "meter", "factor": 1000}},
+                },
+                is_builtin=False,
+                version=1,
+            )
+        )
+        db.commit()
+        _add_record(db, "2026-12-07", kind="distance", value="5", unit="km")
+        _add_record(db, "2026-12-08", kind="distance", value="3000", unit="meter")
+        _add_record(db, "2026-12-09", kind="distance", value="7", unit="kg")
+
+        def distance_goal(aggregation: str, start: str, end: str):
+            return _create(
+                db,
+                title=f"distance {aggregation}",
+                startOn=start,
+                targetOn=end,
+                metric=_metric_config(
+                    kind="distance", aggregation=aggregation, unit="km", target="10"
+                ),
+            )
+
+        sum_km = _view(db, distance_goal("sum", "2026-12-07", "2026-12-09"))["progress"]
+        assert sum_km["current"] == "8"  # 5 km + 3000m/1000; kg record skipped
+        assert sum_km["unit"] == "km"
+        avg_km = _view(db, distance_goal("average", "2026-12-07", "2026-12-09"))[
+            "progress"
+        ]
+        assert avg_km["current"] == "4"  # 8 / 2 converted records (not / 3)
+
+        # A goal window containing only the unconvertible record gives "0".
+        only_bad = distance_goal("sum", "2026-12-09", "2026-12-09")
+        progress = _view(db, only_bad)["progress"]
+        assert progress["current"] == "0"
+        assert progress["achieved"] is False and progress["percent"] == 0
+
+
+def test_metric_unit_conversion_decimal_precision_and_sleep_fallback(database) -> None:
+    _engine, factory = database
+    with factory() as db:
+        seed_kinds(db)
+        # The builtin sleep kind offers hour/minute in unitOptions but ships an
+        # empty unitConversions map: the service-level hour/minute fallback
+        # still converts both directions.
+        _add_record(db, "2026-12-01", kind="sleep", value="0.07", unit="hour")
+        _add_record(db, "2026-12-02", kind="sleep", value="0.14", unit="hour")
+        _add_record(db, "2026-12-03", kind="sleep", value="30", unit="minute")
+
+        def sleep_goal(aggregation: str, unit: str, target: str = "10"):
+            return _create(
+                db,
+                title=f"sleep {aggregation} {unit}",
+                startOn="2026-12-01",
+                targetOn="2026-12-31",
+                metric=_metric_config(
+                    kind="sleep", aggregation=aggregation, unit=unit, target=target
+                ),
+            )
+
+        # 0.07h=4.2min, 0.14h=8.4min, 30min -> 42.6 exactly (no float drift).
+        sum_minutes = _view(db, sleep_goal("sum", "minute", "100"))["progress"]
+        assert sum_minutes["current"] == "42.6"
+        # Reverse: 30min -> 0.5h; 0.07 + 0.14 + 0.5 = 0.71.
+        sum_hours = _view(db, sleep_goal("sum", "hour"))["progress"]
+        assert sum_hours["current"] == "0.71"
+        # 0.71 / 3 = 0.236666... -> 6dp ROUND_HALF_UP -> 0.236667.
+        avg_hours = _view(db, sleep_goal("average", "hour"))["progress"]
+        assert avg_hours["current"] == "0.236667"
+        # Chinese alias + fallback together.
+        label_minutes = _view(db, sleep_goal("sum", "分钟", "100"))["progress"]
+        assert label_minutes["current"] == "42.6"
+        assert label_minutes["unit"] == "分钟"
+
+        # A fractional factor stays Decimal too: 0.1*1.5 + 0.2*1.5 = 0.45.
+        kind = db.get(RecordKind, "exercise")
+        assert kind is not None
+        kind.stats_config = {
+            **(kind.stats_config or {}),
+            "unitConversions": {"hour": {"to": "minute", "factor": "1.5"}},
+        }
+        db.commit()
+        _add_record(db, "2026-12-01", kind="exercise", value="0.1", unit="hour")
+        _add_record(db, "2026-12-02", kind="exercise", value="0.2", unit="hour")
+        fractional = _create(
+            db,
+            title="小数换算因子",
+            startOn="2026-12-01",
+            targetOn="2026-12-31",
+            metric=_metric_config(
+                kind="exercise", aggregation="sum", unit="minute", target="10"
+            ),
+        )
+        assert _view(db, fractional)["progress"]["current"] == "0.45"
+
+
+def test_metric_unit_validation_accepts_compatible_units_and_rejects_others(database) -> None:
+    _engine, factory = database
+    with factory() as db:
+        seed_kinds(db)
+        # Compatible units (code or Chinese label) and any count unit are accepted.
+        accepted = [
+            ("exercise", "sum", "minute"),
+            ("exercise", "average", "小时"),
+            ("exercise", "sum", "hour"),
+            ("expense", "sum", "CNY"),
+            ("expense", "sum", "元"),
+            ("sleep", "sum", "minute"),
+            ("sleep", "average", "hour"),
+            ("sleep", "sum", "分钟"),
+            ("exercise", "count", "kg"),  # count ignores units entirely
+            ("exercise", "count", "次"),
+        ]
+        for index, (kind, aggregation, unit) in enumerate(accepted):
+            goal = _create(
+                db,
+                title=f"ok {index}",
+                metric=_metric_config(
+                    kind=kind, aggregation=aggregation, unit=unit, target="10"
+                ),
+            )
+            assert _view(db, goal)["metric"]["unit"] == unit
+
+        before = _count(db, Goal)
+        for kind, aggregation, unit in (
+            ("exercise", "sum", "kg"),
+            ("exercise", "average", "次"),
+            ("exercise", "sum", "CNY"),
+            ("expense", "sum", "minute"),
+            ("sleep", "average", "kg"),
+            ("sleep", "sum", "小时半"),
+        ):
+            with pytest.raises(APIError) as exc_info:
+                _create(
+                    db,
+                    title=f"bad {kind} {unit}",
+                    metric=_metric_config(
+                        kind=kind, aggregation=aggregation, unit=unit, target="10"
+                    ),
+                )
+            assert exc_info.value.status_code == 400
+            assert exc_info.value.code == "VALIDATION_ERROR"
+            assert "metric.unit" in exc_info.value.fields
+            assert "metric.kind" not in exc_info.value.fields
+        assert _count(db, Goal) == before
+
+        # PATCH validates the replacement metric the same way and leaves the
+        # stored goal untouched when it fails.
+        base = _create(
+            db,
+            title="可更新",
+            metric=_metric_config(
+                kind="exercise", aggregation="sum", unit="minute", target="100"
+            ),
+        )
+        with pytest.raises(APIError) as exc_info:
+            _patch(
+                db,
+                base,
+                expectedVersion=1,
+                metric=_metric_config(
+                    kind="exercise", aggregation="sum", unit="kg", target="100"
+                ),
+            )
+        assert exc_info.value.status_code == 400
+        assert exc_info.value.code == "VALIDATION_ERROR"
+        assert "metric.unit" in exc_info.value.fields
+        db.refresh(base)
+        assert base.version == 1
+        assert base.metric_config["unit"] == "minute"
+        updated = _patch(
+            db,
+            base,
+            expectedVersion=1,
+            metric=_metric_config(
+                kind="exercise", aggregation="average", unit="hour", target="2"
+            ),
+        )
+        assert updated.version == 2
+        assert _view(db, updated)["metric"]["unit"] == "hour"
+
+
+def test_metric_count_ignores_primary_units_and_conversion(database) -> None:
+    _engine, factory = database
+    with factory() as db:
+        seed_kinds(db)
+        _add_record(db, "2026-12-01", kind="exercise", value="1", unit="hour")
+        _add_record(db, "2026-12-02", kind="exercise", value="30", unit="minute")
+        _add_record(db, "2026-12-03", kind="exercise", value=None, unit=None)
+        goal = _create(
+            db,
+            title="混合单位计数",
+            startOn="2026-12-01",
+            targetOn="2026-12-31",
+            metric=_metric_config(
+                kind="exercise", aggregation="count", unit="次", target="3"
+            ),
+        )
+        progress = _view(db, goal)["progress"]
+        assert progress["current"] == "3"
+        assert progress["unit"] == "次"
+        assert progress["achieved"] is True and progress["percent"] == 100
+        # count works even when metric.unit is not a kind primary unit.
+        odd = _create(
+            db,
+            title="任意计数单位",
+            startOn="2026-12-01",
+            targetOn="2026-12-31",
+            metric=_metric_config(
+                kind="exercise", aggregation="count", unit="kg", target="3"
+            ),
+        )
+        assert _view(db, odd)["progress"]["current"] == "3"
+
+
+# ---------------------------------------------------------------------------
 # 4. Milestones / open
 # ---------------------------------------------------------------------------
 
@@ -1282,6 +1572,7 @@ def test_goals_api_version_conflict_and_validation_errors(client, database) -> N
         {"metric": None},
         {"metric": {**_metric_config(), "target": "-1"}},
         {"metric": _metric_config(aggregation="sum", kind="unknown")},
+        {"metric": _metric_config(aggregation="sum", unit="kg")},  # incompatible unit
         {"milestones": [{"title": "a"}]},
         {"expectedVersion": 1, "title": "ok", "unknown": True},
     ]
@@ -1297,6 +1588,20 @@ def test_goals_api_version_conflict_and_validation_errors(client, database) -> N
         stored = db.get(Goal, goal_id)
         assert stored.version == 1 and stored.title == "每周运动 3 次"
 
+    # The incompatible-unit 400 carries the field-level metric.unit error too.
+    unit_patch = client.patch(
+        f"/api/v1/goals/{goal_id}",
+        json={
+            "expectedVersion": 1,
+            "metric": _metric_config(aggregation="sum", unit="kg"),
+        },
+        headers=auth_headers(),
+    )
+    assert unit_patch.status_code == 400
+    unit_patch_error = unit_patch.json()["error"]
+    assert unit_patch_error["code"] == "VALIDATION_ERROR"
+    assert "metric.unit" in unit_patch_error["fields"]
+
     # POST validation errors use the same envelope.
     bad_creates = [
         {},
@@ -1306,6 +1611,7 @@ def test_goals_api_version_conflict_and_validation_errors(client, database) -> N
         {"title": "x", "type": "milestones", "milestones": []},
         {"title": "x", "type": "metric", "metric": _metric_config(), "startOn": "2026-12-10", "targetOn": "2026-12-09"},
         {"title": "x", "type": "metric", "metric": _metric_config(aggregation="average", kind="reflection")},
+        {"title": "x", "type": "metric", "metric": _metric_config(aggregation="sum", unit="kg")},
         {"title": "x", "type": "metric", "metric": _metric_config(), "recurrence": "daily"},
         {"title": "x", "type": "metric", "metric": _metric_config(), "userId": "user-2"},
     ]
@@ -1313,6 +1619,19 @@ def test_goals_api_version_conflict_and_validation_errors(client, database) -> N
         response = client.post("/api/v1/goals", json=body, headers=auth_headers())
         assert response.status_code == 400, (body, response.text)
         assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+    unit_create = client.post(
+        "/api/v1/goals",
+        json={
+            "title": "x",
+            "type": "metric",
+            "metric": _metric_config(aggregation="sum", unit="kg"),
+        },
+        headers=auth_headers(),
+    )
+    assert unit_create.status_code == 400
+    unit_create_error = unit_create.json()["error"]
+    assert unit_create_error["code"] == "VALIDATION_ERROR"
+    assert "metric.unit" in unit_create_error["fields"]
     with factory() as db:
         assert _count(db, Goal) == 1
 
@@ -1409,25 +1728,34 @@ def test_goals_openapi_declares_routes_and_error_responses() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_weekly_review_includes_only_active_goals_with_live_progress(database) -> None:
+def test_weekly_review_includes_only_active_goals_with_reviewed_week_progress(database) -> None:
     _engine, factory = database
     with factory() as db:
         seed_kinds(db)
-        # Make the reviewed week 2026-12-14..20 non-empty.
+        # The reviewed week is 2026-12-14..20 (Sunday = weekEnd); make it non-empty.
         _add_record(db, "2026-12-16", kind="expense", value="5", unit="CNY")
 
+        # v1.1: weekly-review goals now use the reviewed week, while GoalView /
+        # list APIs stay live on the current date.  startOn is before weekEnd so
+        # every active goal below belongs to the reviewed week.
         metric_goal = _create(
             db,
             title="每周运动 3 次",
+            startOn="2026-12-10",
             recurrence="weekly",
             now=NOW - timedelta(days=3),
         )
+        # Reviewed week records count; the next week's records do not.
+        _add_record(db, "2026-12-15")
+        _add_record(db, "2026-12-16")
         _add_record(db, "2026-12-22")
         _add_record(db, "2026-12-23")
+        _add_record(db, "2026-12-24")
         milestone_goal = _create(
             db,
             title="读完两本书",
             type="milestones",
+            startOn="2026-12-10",
             milestones=[{"title": "第一本", "done": True}, {"title": "第二本"}],
             now=NOW - timedelta(days=2),
         )
@@ -1435,16 +1763,25 @@ def test_weekly_review_includes_only_active_goals_with_live_progress(database) -
             db,
             title="多陪伴家人",
             type="open",
+            startOn="2026-12-10",
             targetOn="2026-12-31",
             now=NOW - timedelta(days=1),
         )
-        paused = _create(db, title="暂停的", now=NOW - timedelta(hours=3))
+        paused = _create(
+            db, title="暂停的", startOn="2026-12-10", now=NOW - timedelta(hours=3)
+        )
         _patch(db, paused, status="paused")
-        achieved = _create(db, title="已达成的", now=NOW - timedelta(hours=2))
+        achieved = _create(
+            db, title="已达成的", startOn="2026-12-10", now=NOW - timedelta(hours=2)
+        )
         _patch(db, achieved, status="achieved")
-        abandoned = _create(db, title="已放弃的", now=NOW - timedelta(hours=1))
+        abandoned = _create(
+            db, title="已放弃的", startOn="2026-12-10", now=NOW - timedelta(hours=1)
+        )
         _patch(db, abandoned, status="abandoned")
-        other_user_goal = _create(db, title="别人的", user_id="user-2")
+        other_user_goal = _create(
+            db, title="别人的", startOn="2026-12-10", user_id="user-2"
+        )
         _add_record(db, "2026-12-17", kind="expense", value="6", unit="CNY", user_id="user-2")
 
         review = weekly_service.get_current_review(db, "user-1", now=NOW)
@@ -1464,7 +1801,8 @@ def test_weekly_review_includes_only_active_goals_with_live_progress(database) -
         assert goals[0]["progress"]["target"] == "3"
         assert goals[0]["progress"]["achieved"] is False
         assert goals[0]["progress"]["percent"] == 67
-        assert goals[0]["progress"]["periodStart"] == "2026-12-21"
+        assert goals[0]["progress"]["periodStart"] == "2026-12-14"
+        assert goals[0]["progress"]["periodEnd"] == "2026-12-20"
         assert goals[1]["type"] == "milestones"
         assert goals[1]["progress"]["current"] == "1"
         assert goals[1]["progress"]["target"] == "2"
@@ -1489,6 +1827,16 @@ def test_weekly_review_includes_only_active_goals_with_live_progress(database) -
         assert [item["id"] for item in other_review["goals"]] == [other_user_goal.id]
         assert all(item["id"] != other_user_goal.id for item in goals)
 
+        # Live GoalView / list APIs are still anchored on the current date
+        # (2026-12-25 -> current natural week 12-21..27, where 3 records exist).
+        live = _view(db, metric_goal, now=NOW)["progress"]
+        assert (live["periodStart"], live["periodEnd"]) == ("2026-12-21", "2026-12-27")
+        assert live["current"] == "3" and live["achieved"] is True
+        listed_views = goals_service.list_goal_views(db, "user-1", now=NOW)
+        listed_metric = next(v for v in listed_views if v["id"] == metric_goal.id)
+        assert listed_metric["progress"]["current"] == "3"
+        assert listed_metric["progress"]["periodStart"] == "2026-12-21"
+
 
 def test_weekly_review_goals_empty_and_absent_without_records(database) -> None:
     _engine, factory = database
@@ -1504,6 +1852,255 @@ def test_weekly_review_goals_empty_and_absent_without_records(database) -> None:
         _add_record(db, "2026-12-16", kind="expense", value="5", unit="CNY", user_id="user-2")
         review = weekly_service.get_current_review(db, "user-2", now=NOW)
         assert review is not None and review["goals"] == []
+
+
+def test_weekly_review_goal_progress_uses_reviewed_week_not_current_week(database) -> None:
+    _engine, factory = database
+    with factory() as db:
+        seed_kinds(db)
+        # Reviewed week 2026-12-14..20 is non-empty.
+        _add_record(db, "2026-12-16", kind="expense", value="5", unit="CNY")
+        goal = _create(
+            db,
+            title="每周运动 5 次",
+            startOn="2026-12-01",
+            recurrence="weekly",
+            metric=_metric_config(aggregation="count", target="5"),
+            now=NOW - timedelta(days=10),
+        )
+        _add_record(db, "2026-12-13")  # previous week: outside
+        _add_record(db, "2026-12-15")  # reviewed week: counts
+        _add_record(db, "2026-12-16")  # reviewed week: counts
+        _add_record(db, "2026-12-22")  # next/current week: must not leak in
+        _add_record(db, "2026-12-23")
+        _add_record(db, "2026-12-24")
+        _add_record(db, "2026-12-27")  # still current week, after "today"
+
+        review = weekly_service.get_current_review(db, "user-1", now=NOW)
+        assert review is not None and review["weekStart"] == "2026-12-14"
+        goals = review["goals"]
+        assert [g["id"] for g in goals] == [goal.id]
+        progress = goals[0]["progress"]
+        assert progress["current"] == "2"
+        assert progress["periodStart"] == "2026-12-14"
+        assert progress["periodEnd"] == "2026-12-20"
+        assert progress["percent"] == 40 and progress["achieved"] is False
+
+        # History list and seen-marking derive the exact same reviewed-week goals.
+        listed = weekly_service.list_reviews(db, "user-1", now=NOW)
+        listed_review = next(r for r in listed if r["weekStart"] == "2026-12-14")
+        assert listed_review["goals"] == goals
+        seen = weekly_service.mark_seen(db, "user-1", date(2026, 12, 14), now=NOW)
+        assert seen["goals"] == goals
+
+        # GoalView / list APIs still show the live current week (12-21..27).
+        live = _view(db, goal, now=NOW)["progress"]
+        assert (live["periodStart"], live["periodEnd"]) == ("2026-12-21", "2026-12-27")
+        assert live["current"] == "4"  # 12-22, 12-23, 12-24, 12-27
+        live_list = goals_service.list_goal_views(db, "user-1", now=NOW)
+        assert live_list[0]["progress"]["current"] == "4"
+        assert live_list[0]["progress"]["periodStart"] == "2026-12-21"
+
+
+def test_weekly_review_goal_progress_historical_monthly_none_and_unit_conversion(
+    database,
+) -> None:
+    _engine, factory = database
+    with factory() as db:
+        seed_kinds(db)
+        # Reviewed week: 2026-11-09..15. Make it non-empty with an expense.
+        _add_record(db, "2026-11-12", kind="expense", value="5", unit="CNY")
+        for day, value, unit in (
+            ("2026-10-31", "10", "minute"),  # October: outside every window
+            ("2026-11-05", "10", "minute"),  # earlier in November
+            ("2026-11-12", "30", "minute"),  # reviewed week
+            ("2026-11-15", "1", "hour"),  # reviewed week (Sunday)
+            ("2026-11-16", "30", "minute"),  # next week (still November)
+            ("2026-11-20", "30", "minute"),  # later in November
+            ("2026-12-01", "10", "minute"),  # December: outside November
+        ):
+            _add_record(db, day, kind="exercise", value=value, unit=unit)
+
+        old_now = datetime(2026, 11, 1, 2, 0, 0)
+
+        def make(index: int, **overrides):
+            payload = {
+                "title": overrides.pop("title"),
+                "startOn": "2026-11-01",
+                "now": old_now + timedelta(seconds=index),
+            }
+            payload.update(overrides)
+            return _create(db, **payload)
+
+        weekly = make(
+            0,
+            title="每周次数",
+            recurrence="weekly",
+            metric=_metric_config(aggregation="count", target="10"),
+        )
+        monthly = make(
+            1,
+            title="每月次数",
+            recurrence="monthly",
+            metric=_metric_config(aggregation="count", target="10"),
+        )
+        none_bounded = make(
+            2,
+            title="阶段目标",
+            recurrence="none",
+            targetOn="2026-11-20",
+            metric=_metric_config(aggregation="count", target="10"),
+        )
+        none_target = make(
+            3,
+            title="目标日截止",
+            recurrence="none",
+            targetOn="2026-11-13",
+            metric=_metric_config(aggregation="count", target="10"),
+        )
+        none_open = make(
+            4,
+            title="无截止",
+            recurrence="none",
+            metric=_metric_config(aggregation="count", target="10"),
+        )
+        none_boundary = make(
+            5,
+            title="当周开始",
+            recurrence="none",
+            startOn="2026-11-15",
+            targetOn="2026-11-30",
+            metric=_metric_config(aggregation="count", target="10"),
+        )
+        weekly_hours = make(
+            6,
+            title="每周分钟转小时",
+            recurrence="weekly",
+            metric=_metric_config(
+                kind="exercise", aggregation="sum", unit="hour", target="10"
+            ),
+        )
+        paused = make(
+            7,
+            title="暂停的月目标",
+            recurrence="monthly",
+            metric=_metric_config(aggregation="count", target="10"),
+        )
+        empty_none = make(
+            8,
+            title="历史空区间",
+            recurrence="none",
+            startOn="2026-10-01",
+            targetOn="2026-10-15",
+            metric=_metric_config(aggregation="count", target="10"),
+        )
+        _patch(db, paused, status="paused", now=old_now + timedelta(seconds=20))
+        # Created after the reviewed week with the default startOn (= creation
+        # date 11-20): it must not appear in the 11-09..15 review.
+        later = _create(
+            db,
+            title="后来创建",
+            startOn=None,
+            now=datetime(2026, 11, 20, 2, 0, 0),
+            metric=_metric_config(aggregation="count", target="10"),
+        )
+        assert later.start_on == date(2026, 11, 20)
+
+        review = weekly_service.build_weekly_review(
+            db, "user-1", date(2026, 11, 9), tz_name="Asia/Shanghai", now=NOW
+        )
+        assert review is not None
+        assert review["weekStart"] == "2026-11-09"
+        assert review["weekEnd"] == "2026-11-15"
+        by_id = {item["id"]: item for item in review["goals"]}
+        included = {
+            weekly.id,
+            monthly.id,
+            none_bounded.id,
+            none_target.id,
+            none_open.id,
+            none_boundary.id,
+            weekly_hours.id,
+            empty_none.id,
+        }
+        assert set(by_id) == included
+        assert paused.id not in by_id  # only status='active'
+        assert later.id not in by_id  # start_on after the reviewed weekEnd
+        assert all(item["status"] == "active" for item in review["goals"])
+
+        def current(goal) -> str:
+            return by_id[goal.id]["progress"]["current"]
+
+        # weekly: only the reviewed week's records count.
+        assert current(weekly) == "2"
+        assert (
+            by_id[weekly.id]["progress"]["periodStart"],
+            by_id[weekly.id]["progress"]["periodEnd"],
+        ) == ("2026-11-09", "2026-11-15")
+        # monthly: the whole natural month containing weekEnd (Nov 1..30),
+        # including later-November records after the reviewed week.
+        assert current(monthly) == "5"
+        assert (
+            by_id[monthly.id]["progress"]["periodStart"],
+            by_id[monthly.id]["progress"]["periodEnd"],
+        ) == ("2026-11-01", "2026-11-30")
+        # none: start_on..min(target_on or weekEnd, weekEnd).
+        assert current(none_bounded) == "3"
+        assert (
+            by_id[none_bounded.id]["progress"]["periodStart"],
+            by_id[none_bounded.id]["progress"]["periodEnd"],
+        ) == ("2026-11-01", "2026-11-15")
+        assert current(none_target) == "2"
+        assert by_id[none_target.id]["progress"]["periodEnd"] == "2026-11-13"
+        assert current(none_open) == "3"
+        assert by_id[none_open.id]["progress"]["periodEnd"] == "2026-11-15"
+        # start_on == weekEnd is still included; the window is just that Sunday.
+        assert current(none_boundary) == "1"
+        assert (
+            by_id[none_boundary.id]["progress"]["periodStart"],
+            by_id[none_boundary.id]["progress"]["periodEnd"],
+        ) == ("2026-11-15", "2026-11-15")
+        # Historical goal progress converts units like live progress:
+        # 30min -> 0.5h and 1h -> 1h, total 1.5h.
+        assert current(weekly_hours) == "1.5"
+        assert by_id[weekly_hours.id]["progress"]["unit"] == "hour"
+        # An active goal that already existed is still listed with 0 progress
+        # when its historical window has no records.
+        assert current(empty_none) == "0"
+        assert (
+            by_id[empty_none.id]["progress"]["periodStart"],
+            by_id[empty_none.id]["progress"]["periodEnd"],
+        ) == ("2026-10-01", "2026-10-15")
+
+        # History list and seen-marking return the same goals for that week.
+        listed = weekly_service.list_reviews(db, "user-1", now=NOW)
+        listed_review = next(r for r in listed if r["weekStart"] == "2026-11-09")
+        assert listed_review["goals"] == review["goals"]
+        seen = weekly_service.mark_seen(db, "user-1", date(2026, 11, 9), now=NOW)
+        assert seen["goals"] == review["goals"]
+
+        # Each week recomputes its own period: the following week counts its
+        # own records, and now includes the goal created on 11-20.
+        following = next(r for r in listed if r["weekStart"] == "2026-11-16")
+        following_by_id = {item["id"]: item for item in following["goals"]}
+        assert set(following_by_id) == included | {later.id}
+        following_weekly = following_by_id[weekly.id]["progress"]
+        assert (
+            following_weekly["periodStart"],
+            following_weekly["periodEnd"],
+        ) == ("2026-11-16", "2026-11-22")
+        assert following_weekly["current"] == "2"  # 11-16 + 11-20 only
+        assert following_by_id[monthly.id]["progress"]["current"] == "5"
+        assert following_by_id[weekly_hours.id]["progress"]["current"] == "1"
+
+        # GoalView stays live on the current date: December for a monthly goal.
+        live = _view(db, monthly, now=NOW)["progress"]
+        assert (live["periodStart"], live["periodEnd"]) == ("2026-12-01", "2026-12-31")
+        assert live["current"] == "1"  # only the 12-01 record
+        live_list = goals_service.list_goal_views(db, "user-1", now=NOW)
+        live_monthly = next(v for v in live_list if v["id"] == monthly.id)
+        assert live_monthly["progress"]["periodStart"] == "2026-12-01"
+        assert live_monthly["progress"]["current"] == "1"
 
 
 def test_weekly_review_api_carries_goals_for_current_list_and_seen(client, database) -> None:

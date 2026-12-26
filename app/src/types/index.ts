@@ -331,6 +331,72 @@ export interface GoalView {
   version: number
 }
 
+/** 目标表单可用的记录种类（由 GET /api/v1/record-kinds 或前端回退列表生成）。 */
+export interface GoalKindOption {
+  code: string
+  name: string
+  /** 该种类是否配置了主数值；sum / average 需要主数值（最终仍由后端校验）。 */
+  hasPrimary: boolean
+  primaryUnit: string | null
+  unitOptions: string[]
+  /** stats_config.unitConversions 中出现过的单位代码（source 与 target）。 */
+  conversionUnits: string[]
+}
+
+/** POST/PATCH /api/v1/goals 的里程碑输入：编辑时保留已有 id，新增项不带 id。 */
+export interface GoalMilestoneInput {
+  id?: string
+  title: string
+  done: boolean
+}
+
+/** POST /api/v1/goals 的请求体（扁平字段，不接受 status / expectedVersion）。 */
+export interface GoalCreatePayload {
+  title: string
+  type: GoalType
+  description: string | null
+  startOn: string
+  targetOn: string | null
+  /** 仅 metric 目标携带。 */
+  recurrence?: GoalRecurrence
+  metric?: GoalMetricConfig
+  /** 仅 milestones 目标携带。 */
+  milestones?: GoalMilestoneInput[]
+}
+
+/** PATCH /api/v1/goals/{id} 的请求体：expectedVersion + 需要修改的扁平字段；不包含 type。 */
+export interface GoalUpdatePayload {
+  expectedVersion: number
+  title?: string
+  description?: string | null
+  status?: GoalStatus
+  startOn?: string
+  targetOn?: string | null
+  recurrence?: GoalRecurrence
+  metric?: GoalMetricConfig
+  milestones?: GoalMilestoneInput[]
+}
+
+/** 目标表单提交给 GoalsSheet 的数据（由 GoalsSheet 负责实际网络请求）。 */
+export type GoalFormSubmission =
+  | { mode: 'create'; payload: GoalCreatePayload }
+  | { mode: 'edit'; goalId: string; payload: GoalUpdatePayload }
+
+export interface GoalSubmitResult {
+  ok: boolean
+  error?: string
+  fieldErrors?: FieldErrors
+  /** 409 GOAL_VERSION_CONFLICT：提示刷新后重试。 */
+  conflict?: boolean
+}
+
+export interface GoalRefreshResult {
+  ok: boolean
+  /** 编辑冲突刷新成功后返回的最新版本号；创建模式没有版本号。 */
+  version?: number
+  message?: string
+}
+
 /** 周报附带的目标进度条目：仅 active 目标；无完整配置与描述。 */
 export interface GoalProgressItem {
   id: string

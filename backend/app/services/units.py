@@ -19,11 +19,29 @@ UNIT_LABELS: dict[str, str] = {
     "record": "条记录",
 }
 
+UNIT_CODES_BY_LABEL: dict[str, str] = {label: code for code, label in UNIT_LABELS.items()}
+
 
 def unit_label(unit: str | None) -> str | None:
     if unit is None:
         return None
     return UNIT_LABELS.get(unit, unit)
+
+
+def canonical_unit_code(unit: str | None) -> str | None:
+    """Map a unit code or its Chinese display label to the canonical unit code.
+
+    ``minute`` stays ``minute``; ``分钟`` also becomes ``minute``.  Unknown
+    strings are returned unchanged (stripped) instead of guessing a unit.
+    """
+    if unit is None:
+        return None
+    text = unit.strip()
+    if not text:
+        return None
+    if text in UNIT_LABELS:
+        return text
+    return UNIT_CODES_BY_LABEL.get(text, text)
 
 
 def format_money(value: Decimal) -> str:

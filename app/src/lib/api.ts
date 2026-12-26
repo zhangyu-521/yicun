@@ -3,7 +3,9 @@ import type {
   AuthSession,
   ChatMode,
   ChatPageData,
+  GoalCreatePayload,
   GoalStatusFilter,
+  GoalUpdatePayload,
   GoalView,
   NotificationFeed,
   NotificationView,
@@ -14,6 +16,7 @@ import type {
   RecordCardProps,
   RecordDetail,
   RecordFull,
+  RecordKindInfo,
   UserMessage,
   WeeklyReview,
 } from '@/types'
@@ -22,6 +25,7 @@ import {
   malformed,
   normalizeAssistantMessage,
   normalizeChatPage,
+  normalizeGoal,
   normalizeGoalList,
   normalizeNotification,
   normalizeNotificationFeed,
@@ -548,4 +552,66 @@ export async function fetchGoalsRequest(
   const response = await request<unknown>(`/api/v1/goals?${params.toString()}`, { token })
   const data = recordOf(response)
   return normalizeGoalList(data.goals)
+}
+
+// ---------------------------------------------------------------------------
+// 目标 v1.1：记录种类目录 + 新建 / 更新
+// 写入失败由 GoalsSheet 的表单 / 操作区展示（message / fields / 409 / 400），不弹全局错误。
+// ---------------------------------------------------------------------------
+
+/**
+ * GET /api/v1/record-kinds：记录种类目录（目标表单的 kind 选项）。
+ * 只保留 code / name / schemaConfig / statsConfig 等展示与单位建议所需字段；
+ * 请求失败或目录为空时由表单回退常见种类，不视为致命错误。
+ */
+export async function fetchRecordKindsRequest(token: string): Promise<RecordKindInfo[]> {
+  const response = await request<unknown>('/api/v1/record-kinds', { token })
+  const data = recordOf(response)
+  if (!Array.isArray(data.kinds)) throw malformed('记录种类暂时无法读取，请稍后重试。')
+  const kinds: RecordKindInfo[] = []
+  const seen = new Set<string>()
+  for (const raw of data.kinds) {
+    if (!isRecord(raw)) continue
+    const code = typeof raw.code === 'string' ? raw.code.trim() : ''
+    if (!code || seen.has(code)) continue
+    seen.add(code)
+    kinds.push({
+      code,
+      name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : code,
+      schemaConfig: isRecord(raw.schemaConfig) ? raw.schemaConfig : null,
+      statsConfig: isRecord(raw.statsConfig) ? raw.statsConfig : null,
+      ...(typeof raw.isBuiltin === 'boolean' ? { isBuiltin: raw.isBuiltin } : {}),
+    })
+  }
+  return kinds
+}
+
+/** POST /api/v1/goals：新建目标（服务端固定 active / version 1，返回带进度的 GoalView）。 */
+export async function createGoalRequest(token: string, payload: GoalCreatePayload): Promise<GoalView> {
+  const response = await request<unknown>('/api/v1/goals', {
+    method: 'POST',
+    token,
+    body: payload,
+  })
+  const data = recordOf(response)
+  const goal = normalizeGoal(data.goal)
+  if (!goal) throw malformed('目标保存结果暂时无法读取，请刷新后查看。')
+  return goal
+}
+
+/** PATCH /api/v1/goals/{id}：扁平字段 + expectedVersion；409 / 400 原样抛出 ApiError 供表单处理。 */
+export async function patchGoalRequest(
+  token: string,
+  goalId: string,
+  payload: GoalUpdatePayload,
+): Promise<GoalView> {
+  const response = await request<unknown>(`/api/v1/goals/${encodeURIComponent(goalId)}`, {
+    method: 'PATCH',
+    token,
+    body: payload,
+  })
+  const data = recordOf(response)
+  const goal = normalizeGoal(data.goal)
+  if (!goal) throw malformed('目标更新结果暂时无法读取，请刷新后查看。')
+  return goal
 }

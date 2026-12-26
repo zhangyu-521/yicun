@@ -513,7 +513,7 @@ async function openMobileMenu(page: Page) {
 // 1. 桌面入口 + 目标面板
 // ---------------------------------------------------------------------------
 
-test('1. 桌面「目标」入口：GET 全部目标，active 优先稳定排序，三种类型 / 进度 / 只读展示，关闭回焦', async ({ page }) => {
+test('1. 桌面「目标」入口：GET 全部目标，active 优先稳定排序，三种类型 / 进度 / 卡片操作，关闭回焦', async ({ page }) => {
   const api = await setupGoalsApp(page, { goals: mixedGoals })
   const trigger = page.getByTestId('goals-trigger')
 
@@ -602,13 +602,31 @@ test('1. 桌面「目标」入口：GET 全部目标，active 优先稳定排序
   await expect(item('goal-achieved').getByTestId('goal-summary')).toContainText('3 / 3 项 · 已达成')
   await expect(item('goal-abandoned')).toContainText('已放弃')
 
-  // 只读：没有表单、输入框或新建 / 编辑动作；顶部只有刷新与关闭
-  await expect(sheet.locator('form, input, textarea, select, [contenteditable="true"]')).toHaveCount(0)
-  await expect(sheet.locator('button')).toHaveCount(2)
+  // 列表视图：无表单控件；顶部「新建目标」+ 刷新 / 关闭；卡片按状态给出操作。
+  // 列表态没有表单 / 文本输入 / 下拉框；里程碑 checkbox 属于卡片操作。
+  await expect(sheet.locator('form, input:not([type="checkbox"]), textarea, select, [contenteditable="true"]')).toHaveCount(0)
   await expect(sheet.getByTestId('goals-refresh')).toBeVisible()
   await expect(sheet.getByTestId('goals-close')).toBeVisible()
-  await expect(sheet).not.toContainText('新建')
-  await expect(sheet).not.toContainText('编辑')
+  const newButton = sheet.getByTestId('goal-new')
+  await expect(newButton).toBeVisible()
+  await expect(newButton).toHaveText('新建目标')
+  // 进行中：编辑 / 暂停 / 标记达成 / 放弃；没有「继续」。
+  await expect(exercise.getByTestId('goal-edit-goal-exercise')).toBeVisible()
+  await expect(exercise.getByTestId('goal-action-pause-goal-exercise')).toBeVisible()
+  await expect(exercise.getByTestId('goal-action-achieve-goal-exercise')).toBeVisible()
+  await expect(exercise.getByTestId('goal-action-abandon-goal-exercise')).toBeVisible()
+  await expect(exercise.getByTestId('goal-action-resume-goal-exercise')).toHaveCount(0)
+  // 已暂停：继续（不再显示暂停）；已达成 / 已放弃：只保留编辑。
+  await expect(item('goal-paused').getByTestId('goal-action-resume-goal-paused')).toBeVisible()
+  await expect(item('goal-paused').getByTestId('goal-action-pause-goal-paused')).toHaveCount(0)
+  await expect(item('goal-achieved').getByTestId('goal-edit-goal-achieved')).toBeVisible()
+  await expect(item('goal-achieved').getByTestId('goal-action-pause-goal-achieved')).toHaveCount(0)
+  await expect(item('goal-abandoned').getByTestId('goal-edit-goal-abandoned')).toBeVisible()
+  await expect(item('goal-abandoned').getByTestId('goal-action-abandon-goal-abandoned')).toHaveCount(0)
+  // 里程碑卡内有逐项 checkbox（勾选 / 回滚流程见 goals-edit.spec.ts）。
+  await expect(reading.getByTestId('goal-milestones-goal-reading').getByRole('checkbox')).toHaveCount(5)
+  await expect(reading.getByTestId('goal-milestone-goal-reading-goal-reading-m1')).toBeChecked()
+  await expect(reading.getByTestId('goal-milestone-goal-reading-goal-reading-m3')).not.toBeChecked()
   // 不出现英文 / 解释性小字
   expect(await sheet.innerText()).not.toMatch(/[A-Za-z]/)
 
@@ -753,7 +771,8 @@ test('2. 390px 手机：菜单「目标」在回顾之后；点击关菜单开�
     expect(bar!.left).toBeGreaterThanOrEqual(layout.sheet!.left)
     expect(bar!.right).toBeLessThanOrEqual(layout.sheet!.right + 1)
   }
-  expect(layout.buttons).toHaveLength(2)
+  // 顶部刷新 / 关闭 / 新建目标 + 5 张卡各 4 个操作（编辑、暂停或继续、标记达成、放弃）。
+  expect(layout.buttons).toHaveLength(23)
   for (const button of layout.buttons) {
     expect(button).not.toBeNull()
     expect(button!.left).toBeGreaterThanOrEqual(-1)
@@ -797,7 +816,7 @@ test('2. 390px 手机：菜单「目标」在回顾之后；点击关菜单开�
 // 3. 空状态
 // ---------------------------------------------------------------------------
 
-test('3. 空状态「暂无目标」：只读无表单，SheetTitle / Description 语义正确', async ({ page }) => {
+test('3. 空状态「暂无目标」：列表态无表单、有新建入口，SheetTitle / Description 语义正确', async ({ page }) => {
   const api = await setupGoalsApp(page, { goals: [] })
   const trigger = page.getByTestId('goals-trigger')
   await trigger.click()
@@ -812,7 +831,8 @@ test('3. 空状态「暂无目标」：只读无表单，SheetTitle / Descriptio
   expect(api.goalRequests[0]).toMatchObject({ status: 'all', method: 'GET', authorization: `Bearer ${TOKEN}` })
 
   await expect(sheet.locator('form, input, textarea, select')).toHaveCount(0)
-  await expect(sheet.locator('button')).toHaveCount(2)
+  await expect(sheet.locator('button')).toHaveCount(3)
+  await expect(sheet.getByTestId('goal-new')).toBeVisible()
   expect(await sheet.innerText()).not.toMatch(/[A-Za-z]/)
 
   // Radix 语义：标题为「目标」，描述仅屏幕阅读器可见
@@ -886,7 +906,7 @@ test('5. 加载骨架 → 列表；刷新失败保留旧列表并可重试恢复
   await expect(sheet.getByTestId('goals-list')).toHaveCount(0)
   await expect(sheet.getByTestId('goals-empty')).toHaveCount(0)
   await expect(sheet.getByTestId('goals-error')).toHaveCount(0)
-  await expect(sheet.locator('button')).toHaveCount(2)
+  await expect(sheet.locator('button')).toHaveCount(3)
 
   releaseHold()
   await expect(sheet.getByTestId('goals-list')).toBeVisible()
