@@ -796,6 +796,58 @@
   animation: weekly-rise 440ms cubic-bezier(0.22, 0.8, 0.3, 1) both;
 }
 
+/* ---- 一寸点评：夹在周记页里的暖色便笺（点阵纸纹 + 左侧叶绿细线） ---- */
+
+.weekly-commentary {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border: 1px solid oklch(88% 0.036 105);
+  border-radius: 18px;
+  padding: 0.95rem 1rem 1rem 1.15rem;
+  background-color: oklch(97.8% 0.022 96);
+  background-image:
+    radial-gradient(oklch(72% 0.05 92 / 0.18) 0.65px, transparent 0.75px),
+    linear-gradient(176deg, oklch(99.2% 0.018 96 / 0.96), oklch(96.6% 0.03 98 / 0.98));
+  background-size: 14px 14px, 100% 100%;
+  box-shadow: inset 0 1px 0 oklch(100% 0 0 / 0.82), 0 16px 32px -28px oklch(48% 0.055 80 / 0.55);
+}
+
+.weekly-commentary::before {
+  position: absolute;
+  top: 0.9rem;
+  bottom: 0.9rem;
+  left: 0;
+  width: 3px;
+  border-radius: 0 999px 999px 0;
+  background: linear-gradient(180deg, var(--leaf-300) 0%, var(--leaf-700) 62%, var(--leaf-800) 100%);
+  content: "";
+  opacity: 0.9;
+  pointer-events: none;
+}
+
+.weekly-commentary > * {
+  position: relative;
+  z-index: 1;
+}
+
+.weekly-commentary-text {
+  text-wrap: pretty;
+}
+
+@media (min-width: 640px) {
+  .weekly-commentary {
+    padding: 1.05rem 1.25rem 1.1rem 1.4rem;
+    border-radius: 20px;
+  }
+}
+
+@media (hover: hover) {
+  .weekly-commentary-retry:hover {
+    background-color: oklch(92% 0.035 140 / 0.6);
+  }
+}
+
 /* ---- Banner：从周记本上裁下的一页 ---- */
 
 .weekly-banner-card {
@@ -1090,6 +1142,10 @@
 
   .weekly-cta-arrow,
   .weekly-banner-card::after {
+    transition: none !important;
+  }
+
+  .weekly-commentary-retry {
     transition: none !important;
   }
 

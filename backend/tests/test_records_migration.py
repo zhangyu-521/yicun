@@ -56,17 +56,18 @@ def _migration_ops(func_name: str) -> list[tuple[str, str]]:
     return result
 
 
-def test_revision_chain_follows_workspace_sync() -> None:
+def test_revision_chain_ends_at_latest_migration() -> None:
     config = AlembicConfig(str(BACKEND_DIR / "alembic.ini"))
     config.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
     script = ScriptDirectory.from_config(config)
     heads = script.get_heads()
-    assert heads == ["20261225_0006"]
-    revision = script.get_revision("20261225_0006")
+    assert heads == ["20261226_0007"]
+    revision = script.get_revision("20261226_0007")
     assert revision is not None
-    assert revision.down_revision == "20261224_0005"
-    lineage = [rev.revision for rev in script.walk_revisions(base="base", head="20261225_0006")]
+    assert revision.down_revision == "20261225_0006"
+    lineage = [rev.revision for rev in script.walk_revisions(base="base", head="20261226_0007")]
     assert lineage == [
+        "20261226_0007",
         "20261225_0006",
         "20261224_0005", "20261223_0004", "20261222_0003", "20261221_0002", "20261221_0001"
     ]

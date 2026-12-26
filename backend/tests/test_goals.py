@@ -282,14 +282,19 @@ def test_goal_migration_chain_ops_and_offline_sql() -> None:
     config = AlembicConfig(str(BACKEND_DIR / "alembic.ini"))
     config.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
     script = ScriptDirectory.from_config(config)
-    assert script.get_heads() == ["20261225_0006"]
+    assert script.get_heads() == ["20261226_0007"]
     revision = script.get_revision("20261225_0006")
     assert revision is not None
     assert revision.down_revision == "20261224_0005"
     lineage = [
-        rev.revision for rev in script.walk_revisions(base="base", head="20261225_0006")
+        rev.revision for rev in script.walk_revisions(base="base", head="20261226_0007")
     ]
-    assert lineage[:3] == ["20261225_0006", "20261224_0005", "20261223_0004"]
+    assert lineage[:4] == [
+        "20261226_0007",
+        "20261225_0006",
+        "20261224_0005",
+        "20261223_0004",
+    ]
 
     # Only the new goals table (and its index) is created/dropped.
     assert _migration_ops(GOALS_MIGRATION_PATH, "upgrade") == [

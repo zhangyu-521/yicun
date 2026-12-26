@@ -10,6 +10,7 @@ import {
   NotebookPen,
   RefreshCw,
   Shapes,
+  Sparkles,
   Target,
   X,
 } from 'lucide-react'
@@ -20,8 +21,8 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { cn } from '@/lib/utils'
-import type { GoalProgressItem, WeeklyReview } from '@/types'
-import type { UseWeeklyReviewResult } from '@/hooks/useWeeklyReview'
+import type { GoalProgressItem, WeeklyReview, WeeklyReviewCommentary } from '@/types'
+import type { UseWeeklyReviewResult, WeeklyReviewCommentaryState } from '@/hooks/useWeeklyReview'
 import { WEEKLY_REVIEW_HISTORY_SHOW_LIMIT } from '@/hooks/useWeeklyReview'
 import {
   WEEKDAY_LABELS,
@@ -80,6 +81,8 @@ export function WeeklyReviewSheet({ open, onOpenChange, weekly, onRefresh, onRes
     markSeenError,
     refreshHistory,
     markSeen,
+    commentaryStates,
+    generateCommentary,
   } = weekly
 
   // 只记住选中的周次，渲染时从最新 reviews 里取对象：刷新后详情跟着更新；
@@ -102,6 +105,14 @@ export function WeeklyReviewSheet({ open, onOpenChange, weekly, onRefresh, onRes
   const viewing = selectedWeek ?? current
   const viewingHistory = selectedWeek !== null
   const viewingWeek = viewing?.weekStart ?? null
+  const viewingCommentary = viewing?.commentary ?? null
+
+  // 打开面板 / 切换到某周详情时自动请求一次点评：已有点评、已自动尝试过、同周在途都由 hook 去重。
+  // 这里只做「当前正在看的那一周」的触发；请求结果按 weekStart 回填，切换周次不会串点评。
+  useEffect(() => {
+    if (!open || !viewingWeek || viewingCommentary?.text) return
+    void generateCommentary(viewingWeek)
+  }, [open, viewingWeek, viewingCommentary, generateCommentary])
 
   // 切换周次 / 重新打开时回到顶部；否则从往期列表点进去会停在页尾。
   useEffect(() => {
@@ -125,6 +136,8 @@ export function WeeklyReviewSheet({ open, onOpenChange, weekly, onRefresh, onRes
         review={viewing}
         isHistory={viewingHistory}
         onBack={() => setSelectedWeekStart(null)}
+        commentaryState={commentaryStates[viewing.weekStart] ?? null}
+        onRetryCommentary={() => { void generateCommentary(viewing.weekStart, { retry: true }) }}
       />
     )
   } else if (error) {
@@ -244,10 +257,14 @@ function ReviewDetail({
   review,
   isHistory,
   onBack,
+  commentaryState,
+  onRetryCommentary,
 }: {
   review: WeeklyReview
   isHistory: boolean
   onBack: () => void
+  commentaryState: WeeklyReviewCommentaryState | null
+  onRetryCommentary: () => void
 }) {
   const weekRange = formatWeekRange(review.weekStart, review.weekEnd)
   const expense = expenseTrend(review.expense)
@@ -303,6 +320,13 @@ function ReviewDetail({
             <span className="size-1 rotate-45 bg-[var(--weekly-line-strong)]" />
           </div>
         </div>
+
+        <WeeklyCommentarySection
+          weekStart={review.weekStart}
+          commentary={review.commentary ?? null}
+          state={commentaryState}
+          onRetry={onRetryCommentary}
+        />
 
         {/* 固定展示：支出 / 锻炼 */}
         <div className="weekly-rise mt-5 grid min-w-0 grid-cols-2" style={{ animationDelay: '90ms' }} data-testid="weekly-review-main-stats">
@@ -494,6 +518,88 @@ function ReviewDetail({
         </section>
       </article>
     </div>
+  )
+}
+
+/**
+ * 「一寸点评」：周记页上的暖色便笺，左侧叶绿细线 + Sparkles 标题。
+ * 只展示纯文本（React 文本节点，保留换行，不解析 HTML / Markdown）；无点评时显示简短加载态或失败重试。
+ */
+function WeeklyCommentarySection({
+  weekStart,
+  commentary,
+  state,
+  onRetry,
+}: {
+  weekStart: string
+  commentary: WeeklyReviewCommentary | null
+  state: WeeklyReviewCommentaryState | null
+  onRetry: () => void
+}) {
+  const text = commentary?.text ?? ''
+  const failed = !text && state?.status === 'error'
+  const loading = !text && !failed
+  const headingId = `weekly-commentary-heading-${weekStart}`
+  return (
+    <section
+      aria-labelledby={headingId}
+      aria-busy={loading || undefined}
+      data-testid="weekly-review-commentary"
+      data-state={text ? 'ready' : failed ? 'error' : 'loading'}
+      data-source={text ? commentary?.source : undefined}
+      className="weekly-commentary weekly-rise mt-5 min-w-0"
+      style={{ animationDelay: '70ms' }}
+    >
+      <div className="flex min-w-0 items-center gap-2">
+        <span
+          aria-hidden="true"
+          className="weekly-leaf-70 grid size-7 shrink-0 place-items-center rounded-full text-[var(--leaf-700)]"
+        >
+          <Sparkles className="size-[14px]" />
+        </span>
+        <h3
+          id={headingId}
+          className="font-display shrink-0 text-[14px] font-semibold leading-none tracking-[0.14em] text-[var(--leaf-800)]"
+        >
+          一寸点评
+        </h3>
+        <span aria-hidden="true" className="h-px min-w-0 flex-1 bg-gradient-to-r from-[var(--weekly-line)] to-transparent" />
+      </div>
+
+      {text ? (
+        <p
+          data-testid="weekly-commentary-text"
+          className="weekly-commentary-text font-display mt-3 min-w-0 whitespace-pre-wrap break-words text-[15.5px] leading-[1.95] tracking-[0.008em] text-[var(--ink-900)] [overflow-wrap:anywhere]"
+        >
+          {text}
+        </p>
+      ) : failed ? (
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+          <p role="status" data-testid="weekly-commentary-error" className="min-w-0 text-[13px] leading-6 text-[var(--ink-600)]">
+            点评没有生成
+          </p>
+          <button
+            type="button"
+            data-testid="weekly-commentary-retry"
+            onClick={onRetry}
+            className="weekly-commentary-retry inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border border-[var(--weekly-line-strong)] px-3.5 text-[12px] font-medium text-[var(--leaf-800)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--weekly-paper)]"
+          >
+            <RefreshCw className="size-3" aria-hidden="true" />
+            重试
+          </button>
+        </div>
+      ) : (
+        <p
+          role="status"
+          aria-live="polite"
+          data-testid="weekly-commentary-loading"
+          className="mt-2.5 flex items-center gap-2 text-[13px] leading-6 text-[var(--ink-600)]"
+        >
+          <LoaderCircle className="size-3.5 shrink-0 animate-spin text-[var(--leaf-700)] motion-reduce:animate-none" aria-hidden="true" />
+          正在写点评…
+        </p>
+      )}
+    </section>
   )
 }
 

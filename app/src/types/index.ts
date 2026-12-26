@@ -469,6 +469,17 @@ export interface WeeklyReviewDaily {
   expenseTotal: string
 }
 
+/**
+ * 周报附带的点评（GET 只读缓存；POST commentary 生成或读取缓存）。
+ * 只用于展示，不是周报数据源；`source` 为 'llm' | 'fallback'（前端不据此分支展示）。
+ */
+export interface WeeklyReviewCommentary {
+  text: string
+  source: string
+  model?: string | null
+  createdAt?: string | null
+}
+
 export interface WeeklyReview {
   /** 周一，YYYY-MM-DD */
   weekStart: string
@@ -489,6 +500,8 @@ export interface WeeklyReview {
    * 旧响应缺省该字段时按空数组处理（不渲染目标区块）。
    */
   goals?: GoalProgressItem[]
+  /** 服务端缓存的点评；没有缓存 / 指纹已变化时为 null。旧响应缺省时按 null 处理。 */
+  commentary?: WeeklyReviewCommentary | null
   /** UTC ISO（Z）或 null；只对当前回顾展示未读。 */
   seenAt: string | null
 }

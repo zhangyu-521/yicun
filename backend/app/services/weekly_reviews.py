@@ -1,15 +1,20 @@
 """Derived weekly review statistics for the in-app weekly review.
 
-Everything except the read marker (``WeeklyReviewSeen``) is computed on read
-from the current user's active ``records`` whose ``occurred_on`` falls in the
-user's local ISO week (Monday..Sunday). No snapshots are stored and no LLM is
-called: editing or voiding a record is reflected on the next read.
+Everything except the read marker (``WeeklyReviewSeen``) and the optional
+cached LLM commentary (``WeeklyReviewCommentary``) is computed on read from
+the current user's active ``records`` whose ``occurred_on`` falls in the user's
+local ISO week (Monday..Sunday). No snapshots are stored and no LLM is called
+while reading a review: editing or voiding a record is reflected on the next
+read, and a cached commentary is attached only while its input fingerprint
+still matches.
 
-The only persisted state is "this user opened this completed week's review".
+The only persisted state is "this user opened this completed week's review"
+plus that read-through commentary cache; neither feeds back into statistics.
 """
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation, localcontext
 from typing import Any
@@ -25,6 +30,8 @@ from app.schemas.records import canonical_decimal_str
 from app.services import goals as goals_service
 from app.services.time_utils import format_utc, get_user_timezone, local_date, utc_now
 from app.services.units import format_money
+
+logger = logging.getLogger(__name__)
 
 KNOWN_KINDS = frozenset({"expense", "exercise", "sleep", "work_log"})
 SIX_PLACES = Decimal("0.000001")
@@ -453,7 +460,7 @@ def build_weekly_review(
             ),
         }
 
-    return {
+    review: dict[str, Any] = {
         "weekStart": week_start.isoformat(),
         "weekEnd": week_end.isoformat(),
         "timezone": tz_name,
@@ -473,6 +480,37 @@ def build_weekly_review(
         ),
         "seenAt": format_utc(seen.seen_at) if seen is not None else None,
     }
+    review["commentary"] = _cached_commentary_for_review(db, user_id, week_start, review)
+    return review
+
+
+def _cached_commentary_for_review(
+    db: Session,
+    user_id: str,
+    week_start: date,
+    review: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Attach the cached LLM commentary, read-only and never calling a model.
+
+    The cached row is used only when its fingerprint matches the current review
+    data; otherwise (stale or absent) the field is ``null``.  Any failure in
+    this optional add-on must not break the review itself.
+    """
+    try:
+        # Imported locally to avoid a module-level cycle with the commentary
+        # service, which builds its input from ``build_weekly_review``.
+        from app.services import weekly_review_commentary as commentary_service
+
+        _data, fingerprint = commentary_service.build_commentary_input(review)
+        return commentary_service.get_cached_commentary(
+            db, user_id, week_start, fingerprint
+        )
+    except Exception as exc:  # pragma: no cover - defensive; review stays usable
+        logger.warning(
+            "weekly review commentary cache read failed error_class=%s",
+            type(exc).__name__,
+        )
+        return None
 
 
 def get_current_review(

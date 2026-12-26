@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.core.auth import get_current_user_id
 from app.db.session import get_db
 from app.schemas.error import openapi_error
+from app.services import weekly_review_commentary as commentary_service
 from app.services import weekly_reviews as service
 
 router = APIRouter()
@@ -76,3 +77,26 @@ def mark_weekly_review_seen(
     """Idempotently mark a completed week's review as seen for the current user."""
     review = service.mark_seen(db, user_id, week_start)
     return {"data": {"review": review}}
+
+
+@router.post(
+    "/{week_start}/commentary",
+    responses={
+        400: VALIDATION_RESPONSE,
+        401: UNAUTHORIZED_RESPONSE,
+        404: NOT_FOUND_RESPONSE,
+    },
+)
+def generate_weekly_review_commentary(
+    week_start: date,
+    db: DBDependency,
+    user_id: UserDependency,
+) -> dict[str, Any]:
+    """Generate or return the cached LLM commentary ("一寸点评") for one week.
+
+    No request body is required. A same-fingerprint cache hit never calls the
+    model; rule/unconfigured/failing providers return deterministic fallback
+    text (not cached) with HTTP 200 so the review itself stays usable.
+    """
+    commentary = commentary_service.generate_commentary(db, user_id, week_start)
+    return {"data": {"commentary": commentary}}

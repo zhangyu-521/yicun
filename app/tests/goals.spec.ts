@@ -479,6 +479,20 @@ async function setupGoalsApp(page: Page, options: SetupOptions = {}): Promise<Go
     }
     await fulfillJson(route, 200, { data: { review: { ...review, seenAt } } })
   })
+  // 周报点评：本 spec 只验证目标区块 / 面板互斥，固定返回成功中文文案，
+  // 避免自动请求打到真实后端（即使失败也不影响既有断言）。
+  await page.route(/\/api\/v1\/weekly-reviews\/[^/]+\/commentary$/, async (route) => {
+    await fulfillJson(route, 200, {
+      data: {
+        commentary: {
+          text: '这一周你记下了自己的节奏。新的一周，继续从容。',
+          source: 'llm',
+          model: 'mock-llm',
+          createdAt: '2026-12-24T02:10:00.000Z',
+        },
+      },
+    })
+  })
 
   await page.goto('/')
   if (usesMobileHeader(page)) await expect(page.getByTestId('mobile-menu-trigger')).toBeVisible()

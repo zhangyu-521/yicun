@@ -10,7 +10,7 @@ FastAPI + SQLAlchemy 2 + MySQL + Alembic。整个产品的业务入口是一个�
 - 对话与 Generative UI：`chat_messages`、`assistant_blocks`，七类注册块（记录卡/统计卡/图表/日历/确认/提醒卡/推荐问题）。
 - 模型适配层 `app/ai`：配置密钥后用 OpenAI-compatible 工具调用；无密钥时用本地确定性中文规则演示，能力有限，生产请接真实模型。
 - 通知表即持久队列：独立 worker 到点投递站内通知，可选 Web Push，支持取消、免打扰、总开关与防重；当前有每用户 50 条 scheduled 上限（不是发送频控），主动通知日/周上限字段尚未执行。
-- 站内「周末回顾」：按用户时区在每周一自然切到刚结束的完整自然周（周一至周日），由读取时即时计算支出、锻炼、睡眠、工作日志、其它种类与上一周对比；只持久化已读标记，不存快照、不调用模型、不依赖 Web Push/系统通知。详情见 [周末回顾设计](../docs/superpowers/specs/2026-12-24-weekly-review-design.md)。
+- 站内「周末回顾」：按用户时区在每周一自然切到刚结束的完整自然周（周一至周日），由读取时即时计算支出、锻炼、睡眠、工作日志、其它种类与上一周对比；只持久化已读标记与「一寸点评」LLM 点评缓存，不存统计快照、不依赖 Web Push/系统通知，打开回顾（GET）不调用模型。点评 `POST /api/v1/weekly-reviews/{weekStart}/commentary` 仅依据周报确定性数据（`summary`、支出、锻炼、睡眠、工作日志、其它种类、目标标题/类型/状态/进度；不含原始记录或聊天正文）调用现有 `get_provider()` 生成 2–3 句中文点评，按输入 SHA-256 指纹缓存于 `weekly_review_commentaries`；指纹变化自动失效；`rule`/未配置/调用失败/空文本返回确定性 fallback 且不写缓存。详情见 [周末回顾设计](../docs/superpowers/specs/2026-12-24-weekly-review-design.md) 与 [周末回顾 LLM 点评设计](../docs/superpowers/specs/2026-12-26-weekly-review-llm-commentary-design.md)。
 - 通用目标 v1（表 `user_goals`，避开旧业务遗留 `goals` 表）：量化目标（绑定记录 kind + count/sum/average + gte/lte + 周/月/一次周期，进度实时算）、里程碑目标、方向性目标；REST `/api/v1/goals`；AI 工具 14 个（新增 `create_goal`/`list_goals`/`update_goal`）与 `goal_card` 块；周报 `review.goals` 仅 active 目标。详情见 [目标系统设计](../docs/superpowers/specs/2026-12-25-goals-system-design.md)。
 
 ## 本地启动
@@ -42,8 +42,8 @@ Copy-Item .env.example .env
 | `MYSQL_HOST` / `MYSQL_PORT` / `MYSQL_USER` / `MYSQL_PASSWORD` / `MYSQL_DATABASE` | 本机或服务器数据库连接；真实值放 `.env` 或 `/etc/yicun/backend.env` |
 | `JWT_SECRET` | JWT 签名密钥，生产必须更换 |
 | `SEED_DEMO_DATA` | 是否幂等写入演示账号，默认关闭于生产 |
-| `LLM_PROVIDER` | 留空自动选择；`rule` 强制离线规则演示 |
-| `LLM_API_KEY` | 服务端模型密钥；为空且未强制 rule 时使用本地规则引擎，不会访问外网 |
+| `LLM_PROVIDER` | 留空自动选择；`rule` 强制离线规则演示（周报点评在规则模式下走确定性 fallback，不调用模型、不写缓存） |
+| `LLM_API_KEY` | 服务端模型密钥；为空且未强制 rule 时使用本地规则引擎，不会访问外网；周报点评同样降级为 fallback |
 | `LLM_BASE_URL` / `LLM_MODEL` / `LLM_TIMEOUT_SECONDS` | OpenAI-compatible `/chat/completions` 地址、模型与超时；默认 `https://api.deepseek.com/v1`、`deepseek-chat`、30s |
 | `CHAT_DEADLINE_SECONDS` | 单次聊天总预算（秒），默认 75；仅在进程环境（systemd env）或 `.env` 的 `chat_deadline_seconds` 配置，重试与超时都受其约束 |
 | `WEB_PUSH_ENABLED` / `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | Web Push 总开关与 VAPID 三件套；只有全部完整且公私钥匹配、`pywebpush` 可导入时才启用。未启用时 `/push/config` 返回 `enabled=false`，订阅 POST 返回 503，不写死订阅 |
@@ -72,9 +72,10 @@ Copy-Item .env.example .env
 | `GET /api/v1/push/config` | 当前登录用户读取 Web Push 配置：`{enabled, publicKey}`（仅公钥；未启用为 false/null） |
 | `POST /api/v1/push/subscriptions` | 登记/更新浏览器订阅 `{endpoint,p256dh,auth,expiresAt?}`；未启用 503 `PUSH_NOT_CONFIGURED`；每用户活跃上限 10（超限 409 `PUSH_SUBSCRIPTION_LIMIT`）；同 endpoint 换账号 409 `PUSH_ENDPOINT_CONFLICT`；不回传端点或密钥 |
 | `DELETE /api/v1/push/subscriptions` | 退订；支持仅 `{endpoint}`（兼容旧完整 payload）；幂等，跨用户不生效。`pywebpush==2.5.0` 是运行依赖，不再是纯可选 |
-| `GET /api/v1/weekly-reviews/current` | 当前回顾（最近一个已结束的本地自然周，周一至周日）；该周无 active 记录时 `data.review = null` |
-| `GET /api/v1/weekly-reviews?limit=12` | 最近 `limit`（1..52）个有 active 记录的周的回顾，新→旧；**包含当前回顾周**（前端展示往期时按 `weekStart` 排除并请求 `limit=13`） |
-| `POST /api/v1/weekly-reviews/{weekStart}/seen` | 幂等标记该已完成周已读；非周一/未结束周/无记录周返回 404 `WEEKLY_REVIEW_NOT_FOUND`，日期格式非法或 `limit` 越界走现有 400 `VALIDATION_ERROR` |
+| `GET /api/v1/weekly-reviews/current` | 当前回顾（最近一个已结束的本地自然周，周一至周日）；该周无 active 记录时 `data.review = null`。`review.commentary` 只读已缓存且指纹匹配的点评 `{text,source,model,createdAt}`，否则 `null`；不调用模型 |
+| `GET /api/v1/weekly-reviews?limit=12` | 最近 `limit`（1..52）个有 active 记录的周的回顾，新→旧；**包含当前回顾周**（前端展示往期时按 `weekStart` 排除并请求 `limit=13`）；每条同样带只读 `commentary`（无缓存/指纹不匹配为 `null`） |
+| `POST /api/v1/weekly-reviews/{weekStart}/seen` | 幂等标记该已完成周已读并返回同一 review（含只读 `commentary`）；非周一/未结束周/无记录周返回 404 `WEEKLY_REVIEW_NOT_FOUND`，日期格式非法或 `limit` 越界走现有 400 `VALIDATION_ERROR` |
+| `POST /api/v1/weekly-reviews/{weekStart}/commentary` | 生成或读取缓存「一寸点评」（JWT，无请求体）：返回 `data.commentary = {text,source:"llm",model,createdAt,fingerprint}`；同指纹缓存命中不调用模型，成功文本清洗后 ≤600 字并 upsert 到 `weekly_review_commentaries`；`rule`/未配置/异常/空文本返回 `source:"fallback"`（不写缓存、仍 200）；周不存在/无数据/非周一/未结束/未来周 404 `WEEKLY_REVIEW_NOT_FOUND`，未登录 401，日期格式非法 400 |
 
 ### 按钮动作响应要点
 
@@ -106,6 +107,6 @@ Copy-Item .env.example .env
 .\.venv\Scripts\python.exe -m alembic current
 ```
 
-单元/接口测试使用 SQLite 内存或隔离数据库，不需要真实模型或 MySQL；本地 MySQL 已按迁移链升级到 `20261225_0006`。旧业务表（含旧 `goals`）不随新迁移自动删除，历史迁移保留用于已部署环境升级。
+单元/接口测试使用 SQLite 内存或隔离数据库，不需要真实模型或 MySQL；本地 MySQL 已按迁移链升级到 `20261226_0007`。旧业务表（含旧 `goals`）不随新迁移自动删除，历史迁移保留用于已部署环境升级。`20261226_0007_weekly_review_commentaries.py` 只新建 `weekly_review_commentaries`（`user_id + week_start` 复合主键、FK `users.id` ON DELETE CASCADE、`text`/`fingerprint`/`model`/`created_at`/`updated_at`；MySQL `DATETIME(3)`）。
 
 目录结构：`app/ai`（provider 适配）、`app/models`（核心与辅助表）、`app/schemas`（严格入参/块 props）、`app/services`（记录/统计/块/动作/聊天/工具/通知）、`app/api/routes`、`app/workers/notifier.py`、`migrations/versions/`（`20261222_0003_chat_records.py` 建表、`20261223_0004_chat_message_trace.py` 加 trace 列）、`tests/`。

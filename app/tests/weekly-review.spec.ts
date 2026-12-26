@@ -1,6 +1,6 @@
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test'
 import path from 'node:path'
-import type { WeeklyReview } from '../src/types'
+import type { WeeklyReview, WeeklyReviewCommentary } from '../src/types'
 
 /**
  * 周末回顾前端验收（不依赖真实后端）：
@@ -13,7 +13,19 @@ const AUTH_KEY = 'yicun.auth-session.v1'
 const TOKEN = 'e2e-weekly-token'
 const SEEN_AT = '2026-12-24T02:00:00.000Z'
 const ERROR_MESSAGE = '服务器开小差了，请稍后重试。'
+const COMMENTARY_CREATED_AT = '2026-12-24T02:10:00.000Z'
 const SHOTS_DIR = path.resolve(process.cwd(), '..', 'docs', 'screenshots')
+
+// 各周固定点评 fixture：中文纯文本（无英文 / 解释小字），历史周互不相同以便断言「不串点评」。
+const COMMENTARY_TEXTS: Record<string, string> = {
+  '2026-12-14': '这一周你记下了自己的节奏，花销与锻炼都留在了纸页上。新的一周，按自己的步调慢慢走。',
+  '2026-12-07': '这一周你走了不少路，也给自己留了歇脚的时间。愿下一周同样安稳。',
+  '2026-11-30': '这一周你写下了工作里的点滴，也没有忘记照顾生活。下一周继续轻轻向前。',
+  '2026-12-21': '这一周你翻开新的一页，记下了想记住的片刻。愿下一周依然从容。',
+}
+const DEFAULT_COMMENTARY_TEXT = '这一周你认真生活，也记下了属于自己的片刻。愿下一周从容。'
+// 含换行与尖括号：验证 fallback 文本正常展示、按纯文本渲染（不解析标记）、保留换行。
+const FALLBACK_COMMENTARY_TEXT = '这一周你记下了 11 条记录，也照顾了自己的生活。\n<b>下一周，按自己的步调继续。</b>'
 
 // 生产构建会注册 PWA Service Worker；若它接管页面，后续 fetch 不再经过 page.route，
 // 会落到 Vite 代理并 ECONNREFUSED。本 spec 全部走 mock，因此阻止 SW 注册。
@@ -174,6 +186,10 @@ interface WeeklyApiState {
   notificationUnreadCount: number | null
   seenRequests: Array<{ weekStart: string; method: string; authorization: string | null }>
   seenResponses: SeenResponse[]
+  /** 点评 POST 记录（含成功的与失败的；按请求顺序）。 */
+  commentaryRequests: Array<{ weekStart: string; method: string; authorization: string | null }>
+  /** 剩余应返回 500 的点评 POST 次数（可在用例中途调整）。 */
+  commentaryFailuresRemaining: number
   currentGate: Promise<void> | null
   /** 跨周测试用：切换服务端返回的 current / reviews。 */
   currentReview: WeeklyReview | null
@@ -194,6 +210,16 @@ interface SetupOptions {
   /** 通知列表与未读数（移动端菜单的通知徽标 / 通知面板用例使用）。 */
   notifications?: Array<Record<string, unknown>>
   notificationUnreadCount?: number
+  /** 前 N 次点评 POST 返回 500（验证失败态 + 重试；默认 0 次失败）。 */
+  commentaryFailures?: number
+  /** 按周覆盖点评正文；未列出的周使用内置中文 fixture。 */
+  commentaryTexts?: Record<string, string>
+  /** 点评来源，默认 llm；可设为 fallback 验证兜底文本同样正常展示。 */
+  commentarySource?: string
+  /** 指定周的点评 POST 挂起（验证加载态 / 切换周次时旧响应晚到不串点评）。 */
+  commentaryHolds?: Record<string, Promise<void>>
+  /** 设为 false 时点评成功也不写回 GET 响应（模拟 fallback 不落库；默认写回）。 */
+  persistCommentary?: boolean
 }
 
 async function fulfillJson(
@@ -223,10 +249,22 @@ async function setupWeeklyApp(page: Page, options: SetupOptions = {}): Promise<W
     notificationUnreadCount: options.notificationUnreadCount ?? null,
     seenRequests: [],
     seenResponses: [...(options.seenResponses ?? [])],
+    commentaryRequests: [],
+    commentaryFailuresRemaining: options.commentaryFailures ?? 0,
     currentGate: options.holdCurrent ?? null,
     currentReview: options.current === undefined ? currentReview() : options.current,
     historyReviews: options.reviews ?? [],
   }
+  const commentaryTexts = options.commentaryTexts ?? {}
+  const commentaryHolds = options.commentaryHolds ?? {}
+  const commentarySource = options.commentarySource ?? 'llm'
+  const persistCommentary = options.persistCommentary !== false
+  const commentaryFor = (weekStart: string): WeeklyReviewCommentary => ({
+    text: commentaryTexts[weekStart] ?? COMMENTARY_TEXTS[weekStart] ?? DEFAULT_COMMENTARY_TEXT,
+    source: commentarySource,
+    model: commentarySource === 'llm' ? 'mock-llm' : null,
+    createdAt: COMMENTARY_CREATED_AT,
+  })
 
   await page.addInitScript(
     ({ authKey, session }) => {
@@ -322,6 +360,36 @@ async function setupWeeklyApp(page: Page, options: SetupOptions = {}): Promise<W
       return
     }
     await fulfillJson(route, 200, { data: { review: updated } })
+  })
+
+  // 周报点评：默认按周成功返回固定中文 fixture，并把点评写回 review 模拟后端缓存；
+  // 用例可控制失败次数 / 挂起 / 来源，断言自动请求、失败重试、历史周不串与已有点评不重复请求。
+  await page.route(/\/api\/v1\/weekly-reviews\/[^/]+\/commentary$/, async (route) => {
+    const request = route.request()
+    const match = /\/weekly-reviews\/([^/]+)\/commentary$/.exec(new URL(request.url()).pathname)
+    const weekStart = match ? decodeURIComponent(match[1]) : ''
+    api.commentaryRequests.push({
+      weekStart,
+      method: request.method(),
+      authorization: request.headers()['authorization'] ?? null,
+    })
+    const hold = commentaryHolds[weekStart]
+    if (hold) await hold
+    if (api.commentaryFailuresRemaining > 0) {
+      api.commentaryFailuresRemaining -= 1
+      await fulfillJson(route, 500, { error: { code: 'INTERNAL_ERROR', message: ERROR_MESSAGE } })
+      return
+    }
+    const commentary = commentaryFor(weekStart)
+    if (persistCommentary) {
+      const apply = (review: WeeklyReview): WeeklyReview =>
+        review.weekStart === weekStart ? { ...review, commentary } : review
+      api.current = api.current ? apply(api.current) : api.current
+      api.currentReview = api.currentReview ? apply(api.currentReview) : api.currentReview
+      api.reviews = api.reviews.map(apply)
+      api.historyReviews = api.historyReviews.map(apply)
+    }
+    await fulfillJson(route, 200, { data: { commentary } })
   })
 
   await page.goto('/')
@@ -1527,4 +1595,367 @@ test('20. 390px 菜单退出登录：通知未读徽标 2；点退出先关菜�
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1)
 
   await context.close()
+})
+
+// ---------------------------------------------------------------------------
+// 周报 LLM 点评（一寸点评）
+// ---------------------------------------------------------------------------
+
+test('21. 点评：打开周报自动 POST 一次，生成中显示「正在写点评…」，成功后显示「一寸点评」；关闭重开不再 POST', async ({ page }) => {
+  let release: () => void = () => undefined
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const api = await setupWeeklyApp(page, {
+    current: currentReview(),
+    reviews: [currentReview(), previousReview(), olderReview()],
+    commentaryHolds: { '2026-12-14': gate },
+  })
+
+  await page.getByTestId('weekly-review-banner').click()
+  const sheet = page.getByTestId('weekly-review-sheet')
+  await expect(sheet.getByTestId('weekly-review-detail')).toBeVisible()
+
+  const block = sheet.getByTestId('weekly-review-commentary')
+  await expect(block).toBeVisible()
+  await expect(block).toHaveAttribute('data-state', 'loading')
+  await expect(block.getByRole('heading', { name: '一寸点评' })).toBeVisible()
+  await expect(sheet.getByTestId('weekly-commentary-loading')).toHaveText('正在写点评…')
+  await expect.poll(() => api.commentaryRequests.length).toBe(1)
+  expect(api.commentaryRequests[0]).toMatchObject({
+    weekStart: '2026-12-14',
+    method: 'POST',
+    authorization: `Bearer ${TOKEN}`,
+  })
+  // 自动请求只发一次：加载中不重复 POST；周报统计与已读照常。
+  await page.waitForTimeout(200)
+  expect(api.commentaryRequests).toHaveLength(1)
+  await expect(sheet.getByTestId('weekly-review-expense')).toHaveText('¥356.00')
+  await expect(sheet.getByTestId('weekly-review-summary')).toContainText('这一周你花了 ¥356.00')
+  await expect.poll(() => api.seenRequests.length).toBe(1)
+
+  // 释放后显示点评正文与标题；正文在总结之后、主统计之前。
+  release()
+  const text = sheet.getByTestId('weekly-commentary-text')
+  await expect(text).toHaveText(COMMENTARY_TEXTS['2026-12-14'])
+  await expect(block).toHaveAttribute('data-state', 'ready')
+  await expect(block).toHaveAttribute('data-source', 'llm')
+  await expect(sheet.getByTestId('weekly-commentary-loading')).toHaveCount(0)
+  const order = await page.evaluate(() => {
+    const summary = document.querySelector('[data-testid="weekly-review-summary"]')
+    const commentary = document.querySelector('[data-testid="weekly-review-commentary"]')
+    const stats = document.querySelector('[data-testid="weekly-review-main-stats"]')
+    if (!summary || !commentary || !stats) return null
+    return {
+      afterSummary: Boolean(summary.compareDocumentPosition(commentary) & Node.DOCUMENT_POSITION_FOLLOWING),
+      beforeStats: Boolean(commentary.compareDocumentPosition(stats) & Node.DOCUMENT_POSITION_FOLLOWING),
+    }
+  })
+  expect(order).toEqual({ afterSummary: true, beforeStats: true })
+  // 只有标题与中文正文，无英文解释小字。
+  expect(await block.innerText()).not.toMatch(/[A-Za-z]/)
+  await page.waitForTimeout(250)
+  expect(api.commentaryRequests).toHaveLength(1)
+
+  // 关闭重开：已有 commentary（GET 带回 / 本地已知）→ 不再 POST，仍显示同一段点评。
+  await sheet.getByTestId('weekly-close').click()
+  await expect(sheet).toBeHidden()
+  await page.getByTestId('weekly-review-trigger').click()
+  await expect(sheet.getByTestId('weekly-review-detail')).toBeVisible()
+  await expect(sheet.getByTestId('weekly-commentary-text')).toHaveText(COMMENTARY_TEXTS['2026-12-14'])
+  await page.waitForTimeout(350)
+  expect(api.commentaryRequests).toHaveLength(1)
+})
+
+test('22. 点评失败：显示「点评没有生成」+「重试」，周报统计 / 已读 / 切换正常；各周失败互不串，重试成功显示文本', async ({ page }) => {
+  const api = await setupWeeklyApp(page, {
+    current: currentReview(),
+    reviews: [currentReview(), previousReview(), olderReview()],
+    commentaryFailures: 1,
+  })
+
+  await page.getByTestId('weekly-review-banner').click()
+  const sheet = page.getByTestId('weekly-review-sheet')
+  await expect(sheet.getByTestId('weekly-review-detail')).toBeVisible()
+  const block = sheet.getByTestId('weekly-review-commentary')
+  await expect(block).toHaveAttribute('data-state', 'error')
+  await expect(sheet.getByTestId('weekly-commentary-error')).toHaveText('点评没有生成')
+  await expect(sheet.getByTestId('weekly-commentary-loading')).toHaveCount(0)
+  await expect(sheet.getByTestId('weekly-commentary-text')).toHaveCount(0)
+  const retry = sheet.getByTestId('weekly-commentary-retry')
+  await expect(retry).toBeVisible()
+  await expect(retry).toContainText('重试')
+  await expect.poll(() => api.commentaryRequests.length).toBe(1)
+  // 失败后不会自动反复 POST；点评区文案只有中文，无英文解释小字。
+  await page.waitForTimeout(300)
+  expect(api.commentaryRequests).toHaveLength(1)
+  expect(await block.innerText()).not.toMatch(/[A-Za-z]/)
+
+  // 点评失败不影响周报统计、已读与切换能力。
+  await expect(sheet.getByTestId('weekly-review-expense')).toHaveText('¥356.00')
+  await expect(sheet.getByTestId('weekly-review-main-stats')).toContainText('8 笔记录')
+  await expect(sheet.getByTestId('weekly-review-exercise')).toContainText(/128\s*分钟/)
+  await expect(sheet.getByTestId('weekly-review-summary')).toContainText('这一周你花了 ¥356.00')
+  await expect.poll(() => api.seenRequests.length).toBe(1)
+  await expect(page.getByTestId('weekly-review-banner')).toHaveCount(0)
+  await expect(sheet.getByTestId('weekly-review-detail')).toHaveAttribute('data-week', '2026-12-14')
+
+  // 切到历史周：各周点评状态独立；让历史周也失败一次 → 只显示它自己的失败态。
+  const past = (weekStart: string) => sheet.locator(`[data-testid="weekly-past-item"][data-week="${weekStart}"]`)
+  api.commentaryFailuresRemaining = 1
+  await past('2026-12-07').click()
+  await expect(sheet.getByTestId('weekly-review-detail')).toHaveAttribute('data-week', '2026-12-07')
+  await expect(sheet.getByTestId('weekly-commentary-error')).toHaveText('点评没有生成')
+  await expect(sheet.getByTestId('weekly-commentary-text')).toHaveCount(0)
+  await expect.poll(() => api.commentaryRequests.length).toBe(2)
+
+  // 重试历史周成功。
+  await sheet.getByTestId('weekly-commentary-retry').click()
+  await expect(sheet.getByTestId('weekly-commentary-text')).toHaveText(COMMENTARY_TEXTS['2026-12-07'])
+  await expect(block).toHaveAttribute('data-state', 'ready')
+  await expect.poll(() => api.commentaryRequests.length).toBe(3)
+
+  // 回到当前周：失败态仍在、可重试；不会自动再 POST，也不会带上历史周的点评。
+  await sheet.getByTestId('weekly-back-to-current').click()
+  await expect(sheet.getByTestId('weekly-review-detail')).toHaveAttribute('data-week', '2026-12-14')
+  await expect(sheet.getByTestId('weekly-commentary-error')).toHaveText('点评没有生成')
+  await expect(sheet.getByTestId('weekly-commentary-retry')).toBeVisible()
+  await expect(block).not.toContainText(COMMENTARY_TEXTS['2026-12-07'])
+  await page.waitForTimeout(250)
+  expect(api.commentaryRequests).toHaveLength(3)
+
+  // 点击重试 → 成功显示当前周文本，失败态消失，统计与已读仍正常。
+  await sheet.getByTestId('weekly-commentary-retry').click()
+  await expect(sheet.getByTestId('weekly-commentary-text')).toHaveText(COMMENTARY_TEXTS['2026-12-14'])
+  await expect(block).toHaveAttribute('data-state', 'ready')
+  await expect(sheet.getByTestId('weekly-commentary-error')).toHaveCount(0)
+  await expect(sheet.getByTestId('weekly-commentary-retry')).toHaveCount(0)
+  await expect.poll(() => api.commentaryRequests.length).toBe(4)
+  expect(api.commentaryRequests.map((item) => item.weekStart)).toEqual([
+    '2026-12-14',
+    '2026-12-07',
+    '2026-12-07',
+    '2026-12-14',
+  ])
+  await expect(sheet.getByTestId('weekly-review-expense')).toHaveText('¥356.00')
+  await expect(sheet.getByTestId('weekly-review-main-stats')).toContainText('8 笔记录')
+  await expect(sheet.getByTestId('weekly-review-summary')).toContainText('这一周你花了 ¥356.00')
+  await expect.poll(() => api.seenRequests.length).toBe(1)
+})
+
+test('23. 历史周点评：各自按 weekStart 请求、切换不串点评；旧周请求晚到也不覆盖当前周', async ({ page }) => {
+  let releasePrevious: () => void = () => undefined
+  const previousGate = new Promise<void>((resolve) => {
+    releasePrevious = resolve
+  })
+  const api = await setupWeeklyApp(page, {
+    current: currentReview(),
+    reviews: [currentReview(), previousReview(), olderReview()],
+    commentaryHolds: { '2026-12-07': previousGate },
+  })
+
+  await page.getByTestId('weekly-review-banner').click()
+  const sheet = page.getByTestId('weekly-review-sheet')
+  const block = sheet.getByTestId('weekly-review-commentary')
+  const past = (weekStart: string) => sheet.locator(`[data-testid="weekly-past-item"][data-week="${weekStart}"]`)
+  await expect(sheet.getByTestId('weekly-review-detail')).toHaveAttribute('data-week', '2026-12-14')
+  await expect(sheet.getByTestId('weekly-commentary-text')).toHaveText(COMMENTARY_TEXTS['2026-12-14'])
+  await expect.poll(() => api.commentaryRequests.map((item) => item.weekStart)).toEqual(['2026-12-14'])
+
+  // 切到 12.07：自动请求该周点评；请求被挂起 → 只显示加载态，不沿用上一周的点评。
+  await past('2026-12-07').click()
+  await expect(sheet.getByTestId('weekly-review-detail')).toHaveAttribute('data-week', '2026-12-07')
+  await expect(block).toHaveAttribute('data-state', 'loading')
+  await expect(sheet.getByTestId('weekly-commentary-loading')).toHaveText('正在写点评…')
+  await expect(sheet.getByTestId('weekly-commentary-text')).toHaveCount(0)
+  await expect.poll(() => api.commentaryRequests.map((item) => item.weekStart)).toEqual(['2026-12-14', '2026-12-07'])
+  expect(await block.innerText()).not.toContain(COMMENTARY_TEXTS['2026-12-14'])
+
+  // 不等旧周返回，继续切到 11.30：立即请求 11.30 并显示它自己的点评。
+  await past('2026-11-30').click()
+  await expect(sheet.getByTestId('weekly-review-detail')).toHaveAttribute('data-week', '2026-11-30')
+  await expect(sheet.getByTestId('weekly-commentary-text')).toHaveText(COMMENTARY_TEXTS['2026-11-30'])
+  await expect.poll(() => api.commentaryRequests.map((item) => item.weekStart)).toEqual([
+    '2026-12-14',
+    '2026-12-07',
+    '2026-11-30',
+  ])
+
+  // 12.07 的旧请求晚到：当前仍停留在 11.30，点评不得被旧结果覆盖。
+  releasePrevious()
+  await page.waitForTimeout(350)
+  await expect(sheet.getByTestId('weekly-review-detail')).toHaveAttribute('data-week', '2026-11-30')
+  await expect(sheet.getByTestId('weekly-commentary-text')).toHaveText(COMMENTARY_TEXTS['2026-11-30'])
+  await expect(block).not.toContainText(COMMENTARY_TEXTS['2026-12-07'])
+  await expect(block).not.toContainText(COMMENTARY_TEXTS['2026-12-14'])
+
+  // 回到 12.07：已拿到的点评直接显示，不再重复 POST；随后回到当前周同理。
+  await past('2026-12-07').click()
+  await expect(sheet.getByTestId('weekly-review-detail')).toHaveAttribute('data-week', '2026-12-07')
+  await expect(sheet.getByTestId('weekly-commentary-text')).toHaveText(COMMENTARY_TEXTS['2026-12-07'])
+  await expect(block).not.toContainText(COMMENTARY_TEXTS['2026-11-30'])
+  await sheet.getByTestId('weekly-back-to-current').click()
+  await expect(sheet.getByTestId('weekly-review-detail')).toHaveAttribute('data-week', '2026-12-14')
+  await expect(sheet.getByTestId('weekly-commentary-text')).toHaveText(COMMENTARY_TEXTS['2026-12-14'])
+  await expect(block).not.toContainText(COMMENTARY_TEXTS['2026-12-07'])
+  await page.waitForTimeout(300)
+  expect(api.commentaryRequests.map((item) => item.weekStart)).toEqual(['2026-12-14', '2026-12-07', '2026-11-30'])
+  await expect.poll(() => api.seenRequests.length).toBe(1)
+})
+
+test('24. 390px 点评：长点评（含换行）不横向溢出；区块只有中文标题 / 正文，无英文解释小字', async ({ browser }) => {
+  const { context, page } = await newMobileSession(browser)
+  const longText = '这一周你认真记下了每一次支出、每一回锻炼和每一个安稳的夜晚，也在忙碌里给自己留了一点空。\n新的一周，不必急着赶路，按自己的节奏走，把想做的事一件一件放进日子里，把想见的人慢慢约起来；愿你在平凡的一周里，也能看见自己的用心与坚持，愿每一天都有可以期待的小事，也愿每一晚都能安心睡去。'
+  const longReview = currentReview({
+    summary: '这一周你花了 ¥12,345.60，锻炼了 12 次、共 1,280.5 分钟，睡了 7 晚、平均 8.2 小时，写下 4 条工作日志。',
+    expense: { total: '12345.60', currency: 'CNY', count: 21, previous: { total: '9999.00', count: 12 } },
+    exercise: { count: 12, minutes: '1280.5', previous: { count: 8, minutes: '1000' } },
+    sleep: { nights: 7, averageHours: '8.2', previous: { nights: 6, averageHours: '7.1' } },
+    workLog: { entries: 4, tasks: 18 },
+  })
+  const api = await setupWeeklyApp(page, {
+    current: longReview,
+    reviews: [longReview, previousReview(), olderReview()],
+    displayName: '一个名字特别特别长的验收用户',
+    commentaryTexts: { '2026-12-14': longText },
+  })
+
+  const menu = await openMobileMenu(page)
+  await menu.getByTestId('mobile-menu-weekly').click()
+  const sheet = page.getByTestId('weekly-review-sheet')
+  await expect(sheet).toBeVisible()
+  const block = sheet.getByTestId('weekly-review-commentary')
+  const text = sheet.getByTestId('weekly-commentary-text')
+  await expect(block).toBeVisible()
+  await expect(text).toHaveText(longText)
+  await expect.poll(() => api.commentaryRequests.length).toBe(1)
+  // 等抽屉与点评入场动画结束再量真实布局。
+  await page.waitForTimeout(650)
+
+  const layout = await page.evaluate(() => {
+    const rect = (el: Element | null) => {
+      if (!el) return null
+      const r = el.getBoundingClientRect()
+      return { left: r.left, right: r.right, width: r.width }
+    }
+    const sheetEl = document.querySelector('[data-testid="weekly-review-sheet"]')
+    const scroll = sheetEl ? sheetEl.querySelector('.chat-scroll') : null
+    const blockEl = document.querySelector('[data-testid="weekly-review-commentary"]')
+    const textEl = document.querySelector('[data-testid="weekly-commentary-text"]')
+    return {
+      docOverflow: document.documentElement.scrollWidth - window.innerWidth,
+      sheet: rect(sheetEl),
+      sheetOverflow: sheetEl ? sheetEl.scrollWidth - sheetEl.clientWidth : 0,
+      scrollOverflow: scroll ? scroll.scrollWidth - scroll.clientWidth : 0,
+      block: rect(blockEl),
+      blockOverflow: blockEl ? blockEl.scrollWidth - blockEl.clientWidth : 0,
+      text: rect(textEl),
+      textOverflow: textEl ? textEl.scrollWidth - textEl.clientWidth : 0,
+      whiteSpace: textEl ? getComputedStyle(textEl).whiteSpace : '',
+      textContent: textEl ? textEl.textContent : '',
+      visibleText: blockEl ? (blockEl as HTMLElement).innerText : '',
+    }
+  })
+  expect(layout.docOverflow).toBeLessThanOrEqual(1)
+  expect(layout.sheet).not.toBeNull()
+  expect(layout.sheetOverflow).toBeLessThanOrEqual(1)
+  expect(layout.scrollOverflow).toBeLessThanOrEqual(1)
+  expect(layout.block).not.toBeNull()
+  expect(layout.block!.left).toBeGreaterThanOrEqual(layout.sheet!.left)
+  expect(layout.block!.right).toBeLessThanOrEqual(layout.sheet!.right + 1)
+  expect(layout.blockOverflow).toBeLessThanOrEqual(1)
+  expect(layout.text).not.toBeNull()
+  expect(layout.text!.right).toBeLessThanOrEqual(layout.sheet!.right)
+  expect(layout.textOverflow).toBeLessThanOrEqual(1)
+  // 保留换行（whitespace-pre-wrap）；可见文案只有中文标题 + 正文。
+  expect(layout.whiteSpace).toBe('pre-wrap')
+  expect(layout.textContent).toContain('\n新的一周')
+  expect(layout.visibleText).toContain('一寸点评')
+  expect(layout.visibleText).toContain('新的一周，不必急着赶路')
+  expect(layout.visibleText).not.toMatch(/[A-Za-z]/)
+
+  await context.close()
+})
+
+test('25. 已有点评：打开周报直接显示，不再 POST；没有点评的历史周仍各自按需请求', async ({ page }) => {
+  const existing: WeeklyReviewCommentary = {
+    text: '这一周你已经读过这段点评了。\n新的一周，继续从容。',
+    source: 'llm',
+    model: 'mock-llm',
+    createdAt: COMMENTARY_CREATED_AT,
+  }
+  const api = await setupWeeklyApp(page, {
+    current: currentReview({ commentary: existing }),
+    reviews: [currentReview({ commentary: existing }), previousReview()],
+  })
+
+  await page.getByTestId('weekly-review-banner').click()
+  const sheet = page.getByTestId('weekly-review-sheet')
+  await expect(sheet.getByTestId('weekly-review-detail')).toBeVisible()
+  await expect(sheet.getByTestId('weekly-commentary-text')).toHaveText(existing.text)
+  await expect(sheet.getByTestId('weekly-review-commentary')).toHaveAttribute('data-state', 'ready')
+  await page.waitForTimeout(350)
+  expect(api.commentaryRequests).toEqual([])
+  expect(api.seenRequests).toHaveLength(1)
+
+  // 关闭重开：GET 仍带 commentary → 依旧不 POST。
+  await sheet.getByTestId('weekly-close').click()
+  await expect(sheet).toBeHidden()
+  await page.getByTestId('weekly-review-trigger').click()
+  await expect(sheet.getByTestId('weekly-commentary-text')).toHaveText(existing.text)
+  await page.waitForTimeout(300)
+  expect(api.commentaryRequests).toEqual([])
+
+  // 切到没有点评的历史周：只为该周请求一次，已有当前周点评不重复请求。
+  await sheet.locator('[data-testid="weekly-past-item"][data-week="2026-12-07"]').click()
+  await expect(sheet.getByTestId('weekly-commentary-text')).toHaveText(COMMENTARY_TEXTS['2026-12-07'])
+  await expect.poll(() => api.commentaryRequests.map((item) => item.weekStart)).toEqual(['2026-12-07'])
+  // 返回当前：仍显示原有点评，不发起请求。
+  await sheet.getByTestId('weekly-back-to-current').click()
+  await expect(sheet.getByTestId('weekly-commentary-text')).toHaveText(existing.text)
+  await page.waitForTimeout(250)
+  expect(api.commentaryRequests.map((item) => item.weekStart)).toEqual(['2026-12-07'])
+})
+
+test('26. fallback 点评：正常展示并在未落库时保留；按纯文本渲染（尖括号不解析、保留换行），重开不再 POST', async ({ page }) => {
+  const api = await setupWeeklyApp(page, {
+    current: currentReview(),
+    reviews: [currentReview(), previousReview()],
+    commentaryTexts: { '2026-12-14': FALLBACK_COMMENTARY_TEXT },
+    commentarySource: 'fallback',
+    persistCommentary: false,
+  })
+
+  await page.getByTestId('weekly-review-banner').click()
+  const sheet = page.getByTestId('weekly-review-sheet')
+  await expect(sheet.getByTestId('weekly-review-detail')).toBeVisible()
+  const block = sheet.getByTestId('weekly-review-commentary')
+  const text = sheet.getByTestId('weekly-commentary-text')
+  await expect(text).toHaveText(FALLBACK_COMMENTARY_TEXT)
+  await expect(block).toHaveAttribute('data-source', 'fallback')
+  await expect(block).toHaveAttribute('data-state', 'ready')
+  const rendered = await page.evaluate(() => {
+    const textEl = document.querySelector('[data-testid="weekly-commentary-text"]')
+    const blockEl = document.querySelector('[data-testid="weekly-review-commentary"]')
+    return {
+      raw: textEl ? textEl.textContent : '',
+      textMarkupNodes: textEl ? textEl.querySelectorAll('b, strong, img, script').length : -1,
+      blockMarkupNodes: blockEl ? blockEl.querySelectorAll('b, strong, img, script').length : -1,
+      whiteSpace: textEl ? getComputedStyle(textEl).whiteSpace : '',
+    }
+  })
+  expect(rendered.raw).toBe(FALLBACK_COMMENTARY_TEXT)
+  expect(rendered.textMarkupNodes).toBe(0)
+  expect(rendered.blockMarkupNodes).toBe(0)
+  expect(rendered.whiteSpace).toBe('pre-wrap')
+  await expect.poll(() => api.commentaryRequests.length).toBe(1)
+
+  // fallback 不落库：关闭重开时 GET 返回 commentary=null，仍保留同一份点评且不重复 POST。
+  await sheet.getByTestId('weekly-close').click()
+  await expect(sheet).toBeHidden()
+  await page.getByTestId('weekly-review-trigger').click()
+  await expect(sheet.getByTestId('weekly-review-detail')).toBeVisible()
+  await expect(sheet.getByTestId('weekly-commentary-text')).toHaveText(FALLBACK_COMMENTARY_TEXT)
+  await page.waitForTimeout(350)
+  expect(api.commentaryRequests).toHaveLength(1)
 })

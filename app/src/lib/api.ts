@@ -19,6 +19,7 @@ import type {
   RecordKindInfo,
   UserMessage,
   WeeklyReview,
+  WeeklyReviewCommentary,
 } from '@/types'
 import {
   isRecord,
@@ -34,7 +35,11 @@ import {
   normalizeRecordFull,
   normalizeUserMessage,
 } from '@/lib/normalize'
-import { normalizeWeeklyReview, normalizeWeeklyReviewList } from '@/lib/weeklyReview'
+import {
+  normalizeWeeklyReview,
+  normalizeWeeklyReviewCommentary,
+  normalizeWeeklyReviewList,
+} from '@/lib/weeklyReview'
 
 // Empty/default = same-origin `/api/...`. Production Nginx proxies /api to the
 // backend; local `vite`/`vite preview` proxy it to 127.0.0.1:8001. This avoids
@@ -103,6 +108,8 @@ interface RequestOptions {
 
 const DEFAULT_TIMEOUT_MS = 20_000
 const SEND_TIMEOUT_MS = 90_000
+/** 点评可能要等一次模型生成（后端给 provider 的上限是 30s）；比默认 20s 多留余量，避免提前放弃仍在生成的点评。 */
+const WEEKLY_COMMENTARY_TIMEOUT_MS = 45_000
 
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const controller = new AbortController()
@@ -532,6 +539,32 @@ export async function markWeeklyReviewSeenRequest(token: string, weekStart: stri
   const review = normalizeWeeklyReview(data.review)
   if (!review) throw malformed('回顾的已读状态暂时无法确认，请稍后重试。')
   return review
+}
+
+/**
+ * POST /api/v1/weekly-reviews/{weekStart}/commentary：生成或读取该周点评（缓存命中时后端不调用模型）。
+ * 与周报其它后台请求一致：静默失败、不触发全局登出；非 2xx 由 request 抛 ApiError。
+ */
+export async function generateWeeklyReviewCommentaryRequest(
+  token: string,
+  weekStart: string,
+): Promise<WeeklyReviewCommentary> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(weekStart)) {
+    throw malformed('回顾的日期格式不正确，请稍后重试。')
+  }
+  const response = await request<unknown>(
+    `/api/v1/weekly-reviews/${encodeURIComponent(weekStart)}/commentary`,
+    {
+      method: 'POST',
+      token,
+      silentUnauthorized: true,
+      timeoutMs: WEEKLY_COMMENTARY_TIMEOUT_MS,
+    },
+  )
+  const data = recordOf(response)
+  const commentary = normalizeWeeklyReviewCommentary(data.commentary)
+  if (!commentary) throw malformed('点评暂时无法读取，请稍后重试。')
+  return commentary
 }
 
 // ---------------------------------------------------------------------------

@@ -11,6 +11,7 @@ from app.models import goals as _goals  # noqa: F401
 from app.models import notifications as _notifications  # noqa: F401
 from app.models import records as _records  # noqa: F401
 from app.models import user as _user  # noqa: F401
+from app.models import weekly_reviews as _weekly_reviews  # noqa: F401
 
 config = context.config
 if config.config_file_name is not None:

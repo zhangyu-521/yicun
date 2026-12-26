@@ -1,5 +1,6 @@
 import type {
   WeeklyReview,
+  WeeklyReviewCommentary,
   WeeklyReviewDaily,
   WeeklyReviewExpense,
   WeeklyReviewExpensePrevious,
@@ -384,6 +385,28 @@ function buildFallbackSummary(review: {
   return `这一周你${clauses.join('，')}。`
 }
 
+/**
+ * 点评归一化：只有非空文本才视为有效点评；缺失、非对象、空串 / 纯空白一律收敛为 null。
+ * - 只保留 text / source / model / createdAt 四个字段，其余服务端字段（如内部 fingerprint）不进入前端类型；
+ * - source 缺失 / 非字符串时记为 'unknown'（仅作调试属性，不参与展示分支）；
+ * - model 去空白后为空省略为 null；createdAt 只接受可解析的日期字符串，否则 null。
+ */
+export function normalizeWeeklyReviewCommentary(raw: unknown): WeeklyReviewCommentary | null {
+  if (!isRecord(raw)) return null
+  const commentaryText = text(raw.text)
+  if (!commentaryText) return null
+  const source = text(raw.source)
+  const model = text(raw.model)
+  const createdAtRaw = text(raw.createdAt)
+  const createdAt = createdAtRaw && !Number.isNaN(Date.parse(createdAtRaw)) ? createdAtRaw : null
+  return {
+    text: commentaryText,
+    source: source || 'unknown',
+    model: model || null,
+    createdAt,
+  }
+}
+
 export function normalizeWeeklyReview(raw: unknown): WeeklyReview | null {
   if (!isRecord(raw)) return null
   const weekStart = dateOnly(raw.weekStart)
@@ -453,6 +476,8 @@ export function normalizeWeeklyReview(raw: unknown): WeeklyReview | null {
   const summary = text(raw.summary) || buildFallbackSummary({ expense, exercise, sleep, workLog, otherKinds, daily })
   // 目标进度区块：后端仅返回 active 目标；旧响应没有 goals 字段时按空数组处理（不渲染该区块）。
   const goals = normalizeGoalProgressItems(raw.goals)
+  // 点评只读缓存：旧响应没有该字段 / 空对象 / 空文本都按 null 处理，不发起任何请求。
+  const commentary = normalizeWeeklyReviewCommentary(raw.commentary)
 
   return {
     weekStart,
@@ -466,6 +491,7 @@ export function normalizeWeeklyReview(raw: unknown): WeeklyReview | null {
     otherKinds,
     daily,
     goals,
+    commentary,
     seenAt,
   }
 }
